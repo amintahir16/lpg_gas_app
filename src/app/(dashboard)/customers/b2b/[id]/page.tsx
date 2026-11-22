@@ -17,6 +17,7 @@ import { calculateGasUnitCostFromPlant } from '@/lib/gas-profit';
 import { parseCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { formatB2bItemCylinderLabel } from '@/lib/b2b-transaction-item-variant';
 import { OPENING_BALANCE_NOTE, OPENING_DUES_NOTE, OPENING_DUES_REF } from '@/lib/b2b-opening-entries';
+import { billDiscountAmount, displayedSaleDebit } from '@/lib/b2b-bill-discount';
 import { combineLocalDateAndTime, nowLocalTime, todayLocalDate } from '@/lib/financial-period';
 import {
   ArrowLeftIcon,
@@ -82,6 +83,7 @@ interface B2BTransaction {
   date: string;
   time: string;
   totalAmount: number;
+  discountAmount?: number | null;
   paidAmount?: number | null;
   unpaidAmount?: number | null;
   paymentMethod?: string | null;
@@ -210,6 +212,7 @@ export default function B2BCustomerDetailPage() {
 
   // Payment states for SALE form (payment on sale)
   const [salePaymentAmount, setSalePaymentAmount] = useState(0);
+  const [discountInput, setDiscountInput] = useState(0);
   const [salePaymentMethod, setSalePaymentMethod] = useState('CASH');
   const [salePaymentReference, setSalePaymentReference] = useState('');
   const [isAutoPayment, setIsAutoPayment] = useState(false); // Track if payment should auto-sync with net amount
@@ -1204,9 +1207,13 @@ export default function B2BCustomerDetailPage() {
     const totalDelivered = gasItems.reduce((sum, item) => sum + item.delivered, 0);
     const totalReturned = totalEmptyReturned + totalBuybackQuantity;
 
-    // Net calculations
+    // Net calculations. Discount is a whole-rupee reduction of this bill only.
     const grossSaleAmount = deliveryTotal + accessoryTotal;
-    const netAmount = Math.round(grossSaleAmount - totalBuybackCredit); // Round to match integer payment constraint
+    const grossRounded = Math.round(grossSaleAmount);
+    const discountAmount = grossRounded > 0
+      ? Math.min(Math.max(0, Math.round(discountInput || 0)), grossRounded)
+      : 0;
+    const netAmount = Math.round(grossSaleAmount - totalBuybackCredit - discountAmount);
     const balanceImpact = netAmount - salePaymentAmount; // Positive = customer owes, negative = overpaid
 
     // Check what sections have data
@@ -1219,6 +1226,7 @@ export default function B2BCustomerDetailPage() {
       deliveryTotal,
       accessoryTotal,
       grossSaleAmount,
+      discountAmount,
       totalEmptyReturned,
       totalBuybackQuantity,
       totalBuybackCredit,
@@ -1261,7 +1269,7 @@ export default function B2BCustomerDetailPage() {
       const txnSummary = getUnifiedTransactionSummary();
       setSalePaymentAmount(Math.max(0, Math.round(txnSummary.netAmount)));
     }
-  }, [gasItems, returnItems, accessoryItems, isAutoPayment]);
+  }, [gasItems, returnItems, accessoryItems, discountInput, isAutoPayment]);
 
   // Reset unified form
   const resetUnifiedForm = () => {
@@ -1269,6 +1277,7 @@ export default function B2BCustomerDetailPage() {
     setReturnItems([{ cylinderVariantKey: '', cylinderType: '', emptyReturned: 0, buybackQuantity: 0, remainingKg: 0, originalSoldPrice: 0, buybackRate: 0.6, buybackCredit: 0 }]);
     setAccessoryItems([]);
     setSalePaymentAmount(0);
+    setDiscountInput(0);
     setIsAutoPayment(false);
     setSalePaymentMethod('CASH');
     setSalePaymentReference('');
@@ -1448,6 +1457,7 @@ export default function B2BCustomerDetailPage() {
       if (summary.totalEmptyReturned > 0) noteParts.push(`${summary.totalEmptyReturned} empty returned`);
       if (summary.totalBuybackQuantity > 0) noteParts.push(`${summary.totalBuybackQuantity} buyback (${formatCurrency(summary.totalBuybackCredit)} credit)`);
       if (summary.hasAccessories) noteParts.push(`accessories sold`);
+      if (summary.discountAmount > 0) noteParts.push(`${formatCurrency(summary.discountAmount)} discount`);
       if (summary.hasPayment) noteParts.push(`${formatCurrency(salePaymentAmount)} payment received via ${salePaymentMethod}`);
       notes = noteParts.join(' • ');
 
@@ -1465,6 +1475,7 @@ export default function B2BCustomerDetailPage() {
         date: transactionDate,
         time: combineLocalDateAndTime(transactionDate, transactionTime).toISOString(),
         totalAmount,
+        discountAmount: effectiveTransactionType === 'SALE' ? summary.discountAmount : 0,
         // Payment info
         paidAmount: salePaymentAmount > 0 ? salePaymentAmount : undefined,
         paymentMethod: salePaymentAmount > 0 ? salePaymentMethod : undefined,
@@ -3143,6 +3154,49 @@ export default function B2BCustomerDetailPage() {
                 )}
               </div>
 
+              {/* ========== BILL DISCOUNT ========== */}
+              {(() => {
+                const summary = getUnifiedTransactionSummary();
+                if (!summary.hasDelivery && !summary.hasAccessories) return null;
+                return (
+                  <div className="p-3 bg-white border border-emerald-200 rounded-xl">
+                    <label htmlFor="bill-discount" className="block text-sm font-medium text-gray-900">
+                      Discount
+                    </label>
+                    <p className="text-xs text-gray-500 mt-0.5 mb-2">
+                      Whole rupees off this bill. Cylinder and accessory prices stay the same.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm text-gray-500">Rs</span>
+                      <Input
+                        id="bill-discount"
+                        type="number"
+                        min={0}
+                        step={1}
+                        inputMode="numeric"
+                        value={discountInput || ''}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === '') {
+                            setDiscountInput(0);
+                            return;
+                          }
+                          const n = Math.round(Number(raw));
+                          setDiscountInput(Number.isFinite(n) && n > 0 ? n : 0);
+                        }}
+                        placeholder="0"
+                        className="h-9 max-w-[160px]"
+                      />
+                    </div>
+                    {discountInput > summary.discountAmount && summary.grossSaleAmount > 0 && (
+                      <p className="text-xs text-amber-700 mt-2">
+                        Discount is limited to the sale amount of {formatCurrency(summary.grossSaleAmount)}.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* ========== TRANSACTION SUMMARY ========== */}
               {(() => {
                 const summary = getUnifiedTransactionSummary();
@@ -3196,6 +3250,12 @@ export default function B2BCustomerDetailPage() {
                         <div className="flex justify-between text-xs">
                           <span className="text-gray-600">Less Buyback Credit:</span>
                           <span className="font-medium text-green-600">-{formatCurrency(summary.totalBuybackCredit)}</span>
+                        </div>
+                      )}
+                      {summary.discountAmount > 0 && (
+                        <div className="flex justify-between text-xs">
+                          <span className="text-gray-600">Less Discount:</span>
+                          <span className="font-medium text-emerald-700">-{formatCurrency(summary.discountAmount)}</span>
                         </div>
                       )}
                       <div className="flex justify-between text-sm font-semibold border-t border-slate-200 pt-1">
@@ -3726,6 +3786,12 @@ export default function B2BCustomerDetailPage() {
                                 ))}
                               </div>
                             )}
+
+                            {billDiscountAmount(transaction.discountAmount) > 0 && (
+                              <div className="text-xs font-medium text-emerald-700">
+                                Discount {formatCurrency(billDiscountAmount(transaction.discountAmount))}
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -3756,18 +3822,16 @@ export default function B2BCustomerDetailPage() {
                             return sum + (Number(item.totalPrice) || 0);
                           }, 0);
 
-                          // Net Transaction Amount = Sale Total - Buyback Credit
-                          const netTransactionAmount = saleTotal - buybackCredit;
-
-                          if (netTransactionAmount > 0) {
-                            return formatCurrency(netTransactionAmount);
-                          } else if (saleTotal > 0) {
-                            // Fallback to sale total if no buyback
-                            return formatCurrency(saleTotal);
-                          } else {
-                            // Fallback to totalAmount if no items breakdown
-                            return formatCurrency(transaction.totalAmount);
+                          const debitAmount = displayedSaleDebit({
+                            saleTotal,
+                            buybackCredit,
+                            discount: transaction.discountAmount,
+                            fallbackTotal: Number(transaction.totalAmount) || 0,
+                          });
+                          if (debitAmount > 0 || saleTotal > 0) {
+                            return formatCurrency(debitAmount);
                           }
+                          return '-';
                         }
                         return '-';
                       })()}
@@ -4184,6 +4248,12 @@ export default function B2BCustomerDetailPage() {
                           {formatTime(selectedTransaction.time)}
                         </p>
                       </div>
+                      {billDiscountAmount(selectedTransaction.discountAmount) > 0 && (
+                        <div>
+                          <p className="text-sm text-gray-600">Discount</p>
+                          <p className="font-semibold text-emerald-700">-{formatCurrency(billDiscountAmount(selectedTransaction.discountAmount))}</p>
+                        </div>
+                      )}
                       <div>
                         <p className="text-sm text-gray-600">Total Amount</p>
                         <p className="font-semibold text-gray-900">{formatCurrency(selectedTransaction.totalAmount)}</p>
@@ -4274,6 +4344,7 @@ export default function B2BCustomerDetailPage() {
 
                           const saleTotal = saleItems.reduce((sum: number, item: any) => sum + Number(item.totalPrice || 0), 0);
                           const buybackTotal = buybackItems.reduce((sum: number, item: any) => sum + Number(item.totalPrice || 0), 0);
+                          const discountTotal = billDiscountAmount(selectedTransaction.discountAmount);
 
                           return (
                             <div className="space-y-4">
@@ -4415,9 +4486,13 @@ export default function B2BCustomerDetailPage() {
                                     {formatCurrency(selectedTransaction.totalAmount)}
                                   </span>
                                 </div>
-                                {saleItems.length > 0 && buybackItems.length > 0 && (
+                                {(buybackItems.length > 0 || discountTotal > 0) && saleItems.length > 0 && (
                                   <div className="text-sm text-gray-500 mt-1">
-                                    Sale ({formatCurrency(saleTotal)}) - Buyback Credit ({formatCurrency(buybackTotal)}) = {formatCurrency(saleTotal - buybackTotal)}
+                                    Sale ({formatCurrency(saleTotal)})
+                                    {buybackTotal > 0 ? ` - Buyback Credit (${formatCurrency(buybackTotal)})` : ''}
+                                    {discountTotal > 0 ? ` - Discount (${formatCurrency(discountTotal)})` : ''}
+                                    {' = '}
+                                    {formatCurrency(saleTotal - buybackTotal - discountTotal)}
                                   </div>
                                 )}
                               </div>

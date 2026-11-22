@@ -5,6 +5,7 @@ import { requireCustomerAccess, clampLimit } from '@/lib/apiAuth';
 import { parseCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { isOpeningDuesSaleItem, isOpeningDuesTransaction } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
+import { discountOnce } from '@/lib/b2b-bill-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 import { compareTransactionsNewestFirst } from '@/lib/transaction-display-sort';
 
@@ -76,6 +77,7 @@ export async function GET(
         date: true,
         time: true,
         totalAmount: true,
+        discountAmount: true,
         paidAmount: true,
         unpaidAmount: true,
         paymentMethod: true,
@@ -211,17 +213,25 @@ export async function GET(
         cylinderVariantKey: true,
         transaction: {
           select: {
+            id: true,
             notes: true,
             paymentReference: true,
             totalAmount: true,
+            discountAmount: true,
             transactionType: true,
           },
         },
       },
     });
 
+    const profitDiscountSeen = new Set<string>();
     saleItems.forEach((item) => {
       if (isOpeningDuesSaleItem(item.transaction, item)) return;
+      totalProfit -= discountOnce(
+        profitDiscountSeen,
+        item.transaction.id,
+        item.transaction.discountAmount
+      );
       if (item.cylinderType) {
         let capacity = 15;
         const parsedVk = item.cylinderVariantKey

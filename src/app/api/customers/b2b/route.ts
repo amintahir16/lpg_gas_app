@@ -9,6 +9,7 @@ import { requireAdmin, requireCustomerAccess, clampLimit } from '@/lib/apiAuth';
 import { buildCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { isOpeningDuesSaleItem, isOpeningDuesTransaction } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
+import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 import {
   getDailyB2BCustomerActivityAndReturns,
@@ -213,6 +214,7 @@ export async function GET(request: NextRequest) {
         notes: true,
         paymentReference: true,
         totalAmount: true,
+        discountAmount: true,
         transactionType: true,
         items: {
           select: {
@@ -300,6 +302,7 @@ export async function GET(request: NextRequest) {
           }
         }
       });
+      totalProfit -= billDiscountAmount(tx.discountAmount);
     });
 
 

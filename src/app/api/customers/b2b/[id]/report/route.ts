@@ -15,6 +15,7 @@ import {
   OPENING_DUES_REF,
 } from '@/lib/b2b-opening-entries';
 import { sortTransactionsNewestFirst } from '@/lib/transaction-display-sort';
+import { billDiscountAmount, displayedSaleDebit } from '@/lib/b2b-bill-discount';
 import { formatPaymentMethodLabel } from '@/lib/payment-methods';
 import { logoBase64 } from '@/lib/logoBase64';
 // Helper function to format currency
@@ -408,17 +409,14 @@ async function generatePDF(
       // Calculate buyback credit
       const buybackCredit = buybackItems.reduce((sum: number, item: any) => sum + (Number(item.totalPrice) || 0), 0);
 
-      // Net Transaction Amount = Sale Total - Buyback Credit (shown in Debit)
-      const netTransactionAmount = saleTotal - buybackCredit;
-
-      if (netTransactionAmount > 0) {
-        debit = formatCurrencyRsRounded(netTransactionAmount);
-      } else if (saleTotal > 0) {
-        // Fallback to sale total if no buyback
-        debit = formatCurrencyRsRounded(saleTotal);
-      } else {
-        // Fallback to totalAmount if no items breakdown
-        debit = formatCurrencyRsRounded(totalAmount);
+      const debitAmount = displayedSaleDebit({
+        saleTotal,
+        buybackCredit,
+        discount: transaction.discountAmount,
+        fallbackTotal: totalAmount,
+      });
+      if (debitAmount > 0 || saleTotal > 0) {
+        debit = formatCurrencyRsRounded(debitAmount);
       }
 
       // Credit shows only paid amount (buyback credit is already deducted from debit)
@@ -459,7 +457,7 @@ async function generatePDF(
       const { saleItems, buybackItems } = categorizeItems(t.items || [], t);
       const saleTotal = saleItems.reduce((sSum: number, item: any) => sSum + (Number(item.totalPrice) || 0), 0);
       const buybackCredit = buybackItems.reduce((bSum: number, item: any) => bSum + (Number(item.totalPrice) || 0), 0);
-      const netTransactionAmount = saleTotal - buybackCredit;
+      const netTransactionAmount = saleTotal - buybackCredit - billDiscountAmount(t.discountAmount);
 
       // If we have sale items, use net amount; otherwise fallback to totalAmount
       return sum + (saleTotal > 0 ? netTransactionAmount : Number(t.totalAmount));

@@ -15,6 +15,7 @@ import {
   OPENING_DUES_REF,
 } from '@/lib/b2b-opening-entries';
 import { formatPaymentMethodLabel } from '@/lib/payment-methods';
+import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 import { logoBase64 } from '@/lib/logoBase64';
 
 // Helper function to format currency
@@ -386,9 +387,10 @@ async function generatePDF(
   const paidAmountVal = Number(transaction.paidAmount || (transaction.transactionType === 'PAYMENT' ? totalAmountVal : 0));
   const saleTotal = saleItems.reduce((sum, item) => sum + (Number(item.totalPrice) || 0), 0);
   const buybackTotal = buybackItems.reduce((sum, item) => sum + (Number(item.totalPrice) || 0), 0);
+  const discountTotal = billDiscountAmount(transaction.discountAmount);
 
-  // Subtotal & Buyback deduction display if applicable
-  if (saleTotal > 0 && buybackTotal > 0) {
+  // Subtotal, buyback, and bill discount when they change the total
+  if ((saleTotal > 0 && buybackTotal > 0) || discountTotal > 0) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     doc.setTextColor(100, 116, 139);
@@ -396,10 +398,20 @@ async function generatePDF(
     doc.text(formatCurrencyRs(saleTotal), innerRight, y, { align: 'right' });
     y += 5;
 
-    doc.text('Buyback Credit:', innerLeft, y);
-    doc.setTextColor(194, 65, 12);
-    doc.text(`-${formatCurrencyRs(buybackTotal)}`, innerRight, y, { align: 'right' });
-    y += 5.5;
+    if (buybackTotal > 0) {
+      doc.text('Buyback Credit:', innerLeft, y);
+      doc.setTextColor(194, 65, 12);
+      doc.text(`-${formatCurrencyRs(buybackTotal)}`, innerRight, y, { align: 'right' });
+      y += 5.5;
+      doc.setTextColor(100, 116, 139);
+    }
+
+    if (discountTotal > 0) {
+      doc.text('Discount:', innerLeft, y);
+      doc.setTextColor(22, 163, 74);
+      doc.text(`-${formatCurrencyRs(discountTotal)}`, innerRight, y, { align: 'right' });
+      y += 5.5;
+    }
   }
 
   // Net Total
@@ -410,7 +422,7 @@ async function generatePDF(
   doc.text('Total:', innerLeft, y);
   const finalDisplayAmount = transaction.transactionType === 'PAYMENT'
     ? formatCurrency(totalAmountVal || paidAmountVal)
-    : formatCurrency(Math.max(0, saleTotal - buybackTotal) || totalAmountVal);
+    : formatCurrency(saleTotal > 0 ? Math.max(0, saleTotal - buybackTotal - discountTotal) : totalAmountVal);
   doc.text(finalDisplayAmount, innerRight, y, { align: 'right' });
   y += 7;
 

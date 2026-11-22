@@ -17,6 +17,7 @@ import { getCapacityFromTypeString, getCylinderTypeDisplayName } from '@/lib/cyl
 import { isOpeningDuesSaleItem, isOpeningDuesTransaction } from '@/lib/b2b-opening-entries';
 import { resolveFinancialPeriod, type FinancialPeriodMode } from '@/lib/financial-period';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
+import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 import {
   allocateB2bPaymentsOntoSales,
   b2cSalesActivityWhere,
@@ -134,6 +135,7 @@ export async function GET(request: NextRequest) {
       notes: true,
       paymentReference: true,
       totalAmount: true,
+      discountAmount: true,
       transactionType: true,
       items: {
         select: {
@@ -237,6 +239,7 @@ export async function GET(request: NextRequest) {
       notes?: string | null;
       paymentReference?: string | null;
       totalAmount?: string | number | { toString(): string } | null;
+      discountAmount?: string | number | { toString(): string } | null;
       transactionType?: string;
       items?: Array<{
         quantity: string | number | { toString(): string };
@@ -342,6 +345,9 @@ export async function GET(request: NextRequest) {
           }
         }
       });
+      const billDiscount = billDiscountAmount(tx.discountAmount);
+      rangeRevenue -= billDiscount;
+      rangeProfit -= billDiscount;
     });
 
     // 3.5. Expenses and Vendor Balance (within date range)

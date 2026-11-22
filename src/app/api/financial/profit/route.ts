@@ -10,6 +10,7 @@ import {
 } from '@/lib/financial-period';
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
+import { discountOnce } from '@/lib/b2b-bill-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 
 export async function GET(request: NextRequest) {
@@ -102,11 +103,13 @@ export async function GET(request: NextRequest) {
                     costPrice: true,
                     transaction: {
                         select: {
+                            id: true,
                             date: true,
                             customerId: true,
                             notes: true,
                             paymentReference: true,
                             totalAmount: true,
+                            discountAmount: true,
                             transactionType: true,
                         },
                     },
@@ -189,10 +192,16 @@ export async function GET(request: NextRequest) {
             accessoryMap.set(key, existing);
         });
 
+        const profitDiscountSeen = new Set<string>();
         b2bItems.forEach((item) => {
             if (isOpeningDuesSaleItem(item.transaction, item)) return;
+            const billDiscount = discountOnce(
+                profitDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
             const qty = Number(item.quantity);
-            const revenue = Number(item.totalPrice);
+            const revenue = Number(item.totalPrice) - billDiscount;
             const costPrice = Number(item.costPrice || 0);
             if (item.cylinderType) {
                 const key = item.cylinderType;
@@ -214,7 +223,7 @@ export async function GET(request: NextRequest) {
                     costPrice,
                     capacityKg: capacity,
                     marginPerKg,
-                });
+                }) - billDiscount;
                 existing.cost += costPrice > 0 ? costPrice * qty : Math.max(0, revenue - profit);
                 existing.profit += profit;
                 cylinderMap.set(key, existing);
@@ -224,12 +233,13 @@ export async function GET(request: NextRequest) {
                 existing.qty += qty;
                 existing.revenue += revenue;
                 if (costPrice > 0) {
-                    const profit = (Number(item.pricePerItem) - costPrice) * qty;
+                    const profit = (Number(item.pricePerItem) - costPrice) * qty - billDiscount;
                     existing.cost += costPrice * qty;
                     existing.profit += profit;
                 } else {
-                    existing.cost += revenue * 0.8;
-                    existing.profit += revenue * 0.2;
+                    const lineRevenue = Number(item.totalPrice);
+                    existing.cost += lineRevenue * 0.8;
+                    existing.profit += lineRevenue * 0.2 - billDiscount;
                 }
                 accessoryMap.set(key, existing);
             }
@@ -295,10 +305,16 @@ export async function GET(request: NextRequest) {
             const idx = findChartBucketIndex(chartBuckets, item.transaction.date);
             if (idx >= 0) chartData[idx].profit += Number(item.profitMargin || 0);
         }
+        const chartDiscountSeen = new Set<string>();
         for (const item of chartB2bItems) {
             if (isOpeningDuesSaleItem(item.transaction, item)) continue;
             const idx = findChartBucketIndex(chartBuckets, item.transaction.date);
             if (idx < 0) continue;
+            const billDiscount = discountOnce(
+                chartDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
             const qty = Number(item.quantity);
             const revenue = Number(item.totalPrice);
             const costPrice = Number(item.costPrice || 0);
@@ -318,11 +334,11 @@ export async function GET(request: NextRequest) {
                     costPrice,
                     capacityKg: capacity,
                     marginPerKg,
-                });
+                }) - billDiscount;
             } else if (costPrice > 0) {
-                chartData[idx].profit += (Number(item.pricePerItem) - costPrice) * qty;
+                chartData[idx].profit += (Number(item.pricePerItem) - costPrice) * qty - billDiscount;
             } else {
-                chartData[idx].profit += revenue * 0.2;
+                chartData[idx].profit += revenue * 0.2 - billDiscount;
             }
         }
         for (const holding of chartRetentions) {

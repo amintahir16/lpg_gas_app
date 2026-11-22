@@ -6,6 +6,7 @@ import { resolveFinancialPeriod } from '@/lib/financial-period';
 import { DEFAULT_WALLETS, buildPaymentMethodTotals, type BankWalletOption } from '@/lib/payment-methods';
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
+import { discountOnce } from '@/lib/b2b-bill-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 import { getAllWalletsOpeningNets } from '@/lib/bank-ledger-query';
 
@@ -75,9 +76,11 @@ export async function GET(request: NextRequest) {
                         costPrice: true,
                         transaction: {
                             select: {
+                                id: true,
                                 notes: true,
                                 paymentReference: true,
                                 totalAmount: true,
+                                discountAmount: true,
                                 transactionType: true,
                                 customer: { select: { marginCategory: true } },
                             },
@@ -108,9 +111,15 @@ export async function GET(request: NextRequest) {
             Number(b2cAccRev._sum.totalPrice || 0) +
             Number(b2cDeliveryRev._sum.deliveryCharges || 0);
 
+        const revenueDiscountSeen = new Set<string>();
         const b2bSalesRevenue = b2bItems.reduce((sum, item) => {
             if (isOpeningDuesSaleItem(item.transaction, item)) return sum;
-            return sum + Number(item.totalPrice || 0);
+            const discount = discountOnce(
+                revenueDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
+            return sum + Number(item.totalPrice || 0) - discount;
         }, 0);
 
         const b2cSecurityRetention = Number(b2cSecurityRetentionSum._sum.returnDeduction || 0);
@@ -140,8 +149,14 @@ export async function GET(request: NextRequest) {
 
         // 3. Profit (Gross Profit) — reuse b2bItems from step 1
         let b2bGrossProfit = 0;
+        const profitDiscountSeen = new Set<string>();
         b2bItems.forEach((item) => {
             if (isOpeningDuesSaleItem(item.transaction, item)) return;
+            b2bGrossProfit -= discountOnce(
+                profitDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
             if (item.cylinderType) {
                 const marginPerKg = Number(
                     item.transaction.customer?.marginCategory?.marginPerKg || 0

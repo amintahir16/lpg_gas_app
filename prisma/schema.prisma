@@ -760,6 +760,8 @@ model B2BTransaction {
   date             DateTime
   time             DateTime
   totalAmount      Decimal              @db.Decimal(10, 2)
+  /// Whole-rupee reduction on this bill. totalAmount is the amount after this discount.
+  discountAmount   Decimal              @default(0) @db.Decimal(10, 2)
   paidAmount       Decimal?             @db.Decimal(10, 2) // Amount paid at sale time
   unpaidAmount     Decimal?             @db.Decimal(10, 2) // Remaining amount to be paid
   paymentMethod    String? // Payment method if paid at sale

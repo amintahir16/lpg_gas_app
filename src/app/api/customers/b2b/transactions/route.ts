@@ -13,6 +13,7 @@ import {
   checkAccessoriesForLowStock,
 } from '@/lib/superAdminNotifier';
 import { adoptLegacyB2bCustomerIfNeeded, getActiveRegionId, regionScopedWhere } from '@/lib/region';
+import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 import { getB2bCustomerCylinderDueAggregatesFromPhysicalStock } from '@/lib/b2b-customer-cylinder-dues-from-stock';
 import {
   b2bAssignHeldCylinderData,
@@ -139,6 +140,37 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let discountAmount = 0;
+    if (transactionType === 'SALE') {
+      const requestedDiscount = billDiscountAmount(body.discountAmount);
+      if (requestedDiscount > 0) {
+        const gross = Math.round(
+          Number(unifiedSummary?.deliveryTotal || 0) + Number(unifiedSummary?.accessoryTotal || 0)
+        );
+        if (!(gross > 0)) {
+          return NextResponse.json(
+            { error: 'Discount can only be applied to a sale with cylinders or accessories.' },
+            { status: 400 }
+          );
+        }
+        if (requestedDiscount > gross) {
+          return NextResponse.json(
+            { error: 'Discount cannot be more than the sale amount.' },
+            { status: 400 }
+          );
+        }
+        const buyback = Math.round(Number(unifiedSummary?.buybackCredit || 0));
+        const expectedTotal = Math.round(gross - buyback - requestedDiscount);
+        if (Math.abs(expectedTotal - Math.round(amountCheck)) > 1) {
+          return NextResponse.json(
+            { error: 'Discount does not match the transaction total.' },
+            { status: 400 }
+          );
+        }
+        discountAmount = requestedDiscount;
+      }
+    }
+
     if (transactionType === 'PAYMENT') {
       const customerForPay = await prisma.customer.findFirst({
         where: { id: customerId, ...regionScopedWhere(regionId) },
@@ -193,6 +225,7 @@ export async function POST(request: NextRequest) {
           date: transactionDate,
           time: transactionTime,
           totalAmount: parseFloat(totalAmount),
+          discountAmount,
           ...(paidAmountValue !== null && { paidAmount: paidAmountValue }),
           ...(unpaidAmountValue !== null && { unpaidAmount: unpaidAmountValue }),
           ...((transactionType === 'SALE' || transactionType === 'PAYMENT') && paymentMethod && { paymentMethod: paymentMethod as any }),

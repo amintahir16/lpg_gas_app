@@ -11,6 +11,7 @@ import {
 } from '@/lib/financial-period';
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
+import { discountOnce } from '@/lib/b2b-bill-discount';
 
 export async function GET(request: NextRequest) {
     try {
@@ -70,9 +71,11 @@ export async function GET(request: NextRequest) {
                     buybackRate: true,
                     transaction: {
                         select: {
+                            id: true,
                             notes: true,
                             paymentReference: true,
                             totalAmount: true,
+                            discountAmount: true,
                             transactionType: true,
                         },
                     },
@@ -136,13 +139,18 @@ export async function GET(request: NextRequest) {
             cylinderMap.set(key, existing);
         });
 
+        const revenueDiscountSeen = new Set<string>();
         b2bItems.forEach((item) => {
             // Opening cylinder dues must not inflate sold qty / revenue
             if (isOpeningDuesSaleItem(item.transaction, item)) return;
             if (isB2bReturnOrBuybackLine(item)) return;
 
             const qty = Number(item.quantity);
-            const revenue = Number(item.totalPrice);
+            const revenue = Number(item.totalPrice) - discountOnce(
+                revenueDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
             if (item.cylinderType) {
                 const key = item.cylinderType;
                 const existing = cylinderMap.get(key) || { qty: 0, revenue: 0 };
@@ -302,10 +310,12 @@ export async function GET(request: NextRequest) {
                     buybackRate: true,
                     transaction: {
                         select: {
+                            id: true,
                             date: true,
                             notes: true,
                             paymentReference: true,
                             totalAmount: true,
+                            discountAmount: true,
                             transactionType: true,
                         },
                     },
@@ -336,12 +346,17 @@ export async function GET(request: NextRequest) {
             const idx = findChartBucketIndex(chartBuckets, item.transaction.date);
             if (idx >= 0) chartData[idx].accessories += Number(item.totalPrice || 0);
         }
+        const chartDiscountSeen = new Set<string>();
         for (const item of chartB2bItems) {
             if (isOpeningDuesSaleItem(item.transaction, item)) continue;
             if (isB2bReturnOrBuybackLine(item)) continue;
             const idx = findChartBucketIndex(chartBuckets, item.transaction.date);
             if (idx < 0) continue;
-            const amount = Number(item.totalPrice || 0);
+            const amount = Number(item.totalPrice || 0) - discountOnce(
+                chartDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
             if (item.cylinderType) chartData[idx].cylinders += amount;
             else chartData[idx].accessories += amount;
         }
