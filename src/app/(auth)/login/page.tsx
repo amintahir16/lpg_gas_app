@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -21,6 +21,36 @@ import {
 } from '@heroicons/react/24/outline';
 import { openLegalModal } from '@/components/legal/LegalModal';
 
+const SAVED_ANDROID_LOGIN_KEY = 'flamora-android-saved-login';
+
+type SavedLogin = { email: string; password: string };
+
+function isAndroidApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as Window & {
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+  }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.() && cap.getPlatform?.() === 'android');
+}
+
+function readSavedAndroidLogin(): SavedLogin | null {
+  try {
+    const raw = localStorage.getItem(SAVED_ANDROID_LOGIN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedLogin>;
+    if (typeof parsed.email !== 'string' || typeof parsed.password !== 'string') return null;
+    if (!parsed.email || !parsed.password) return null;
+    return { email: parsed.email, password: parsed.password };
+  } catch {
+    return null;
+  }
+}
+
+function rememberAndroidLogin(email: string, password: string, androidApp: boolean) {
+  if (!androidApp || !email || !password) return;
+  localStorage.setItem(SAVED_ANDROID_LOGIN_KEY, JSON.stringify({ email, password }));
+}
+
 function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -31,10 +61,37 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session, status } = useSession();
+  const androidAppRef = useRef(isAndroidApp());
 
   /** Default landing for staff accounts: branch picker first; dashboards/customers still use ?callbackUrl= */
   const defaultLanding = session?.user?.role === 'DELIVERY_GUY' ? '/select-region?callbackUrl=/customers' : '/select-region';
   const callbackUrl = searchParams.get('callbackUrl') || defaultLanding;
+
+  // The Android app WebView does not keep typed credentials after the session ends.
+  useEffect(() => {
+    let active = true;
+    const applySaved = () => {
+      if (!active || !isAndroidApp()) return;
+      const saved = readSavedAndroidLogin();
+      if (!saved) return;
+      setEmail(saved.email);
+      setPassword(saved.password);
+    };
+    applySaved();
+    import('@capacitor/core')
+      .then(({ Capacitor }) => {
+        if (!active || !Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
+        androidAppRef.current = true;
+        const saved = readSavedAndroidLogin();
+        if (!saved) return;
+        setEmail(saved.email);
+        setPassword(saved.password);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Handle redirect when session is available
   useEffect(() => {
@@ -91,6 +148,7 @@ function LoginForm() {
         setError('Invalid email or password. Please try again.');
         setIsLoading(false);
       } else {
+        rememberAndroidLogin(email, password, isAndroidApp() || androidAppRef.current);
         setSuccess('Login successful! Redirecting...');
         setTimeout(async () => {
           try {
