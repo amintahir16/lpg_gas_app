@@ -30,6 +30,7 @@ interface B2CTransaction {
   totalAmount: number;
   deliveryCharges: number;
   finalAmount: number;
+  discountAmount?: number | null;
   totalCost: number;
   deliveryCost: number;
   actualProfit: number;
@@ -405,10 +406,16 @@ export default function B2CTransactionDetailPage() {
                 <span className="text-blue-700">Delivery Charges:</span>
                 <span className="font-semibold text-blue-700">Rs {Number(transaction.deliveryCharges).toFixed(2)}</span>
               </div>
+              {Number(transaction.discountAmount) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-blue-700">Discount:</span>
+                  <span className="font-semibold text-emerald-700">-Rs {Number(transaction.discountAmount).toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t pt-2">
                 <span className="font-semibold text-blue-900">Total Sales Revenue:</span>
                 <span className="font-bold text-blue-900">
-                  Rs {(gasTotal + Number(accessoryTotal) + Number(transaction.deliveryCharges)).toFixed(2)}
+                  Rs {(gasTotal + Number(accessoryTotal) + Number(transaction.deliveryCharges) - Number(transaction.discountAmount || 0)).toFixed(2)}
                 </span>
               </div>
               <p className="text-xs text-blue-800/80 mt-1">Excludes security deposits and refunds (not sales revenue)</p>
@@ -465,6 +472,12 @@ export default function B2CTransactionDetailPage() {
                   </span>
                 </div>
               )}
+              {Number(transaction.discountAmount) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-green-700">Discount:</span>
+                  <span className="font-semibold text-emerald-700">-Rs {Number(transaction.discountAmount).toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t pt-2">
                 <span className="font-semibold text-green-900">Actual Profit:</span>
                 <span className="font-bold text-green-900">Rs {Number(transaction.actualProfit).toFixed(2)}</span>
@@ -508,6 +521,12 @@ export default function B2CTransactionDetailPage() {
                   <span className="text-gray-600">Delivery Charges:</span>
                   <span className="font-semibold">Rs {Number(transaction.deliveryCharges).toFixed(2)}</span>
                 </div>
+                {Number(transaction.discountAmount) > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">Discount:</span>
+                    <span className="font-semibold text-emerald-700">-Rs {Number(transaction.discountAmount).toFixed(2)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between border-t-2 pt-2">
                   <span className="text-xl font-bold text-gray-900">Total Amount Due:</span>
                   <span className="text-2xl font-bold text-green-600">Rs {Number(transaction.finalAmount).toFixed(2)}</span>

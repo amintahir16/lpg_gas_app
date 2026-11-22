@@ -67,6 +67,7 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
     const [date, setDate] = useState(todayLocalDate);
     const [time, setTime] = useState(new Date().toTimeString().slice(0, 5));
     const [deliveryCharges, setDeliveryCharges] = useState<number | ''>('');
+    const [discountInput, setDiscountInput] = useState(0);
     const [deliveryCost, setDeliveryCost] = useState<number | ''>('');
     const [paymentMethod, setPaymentMethod] = useState('CASH');
     const [notes, setNotes] = useState('');
@@ -476,7 +477,11 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
     // Accessories: use totalPrice which is already calculated (includes vaporizer logic)
     const accessoryTotal = accessoryItems.reduce((sum, item) => sum + (item.totalPrice || 0), 0);
     const subtotal = gasTotal + securityTotal + accessoryTotal;
-    const finalTotal = subtotal + Number(deliveryCharges || 0);
+    const saleGross = gasTotal + accessoryTotal + Number(deliveryCharges || 0);
+    const discountAmount = saleGross > 0
+        ? Math.min(Math.max(0, Math.round(Number(discountInput) || 0)), Math.round(saleGross))
+        : 0;
+    const finalTotal = subtotal + Number(deliveryCharges || 0) - discountAmount;
 
     // Validate security returns against customer holdings
     const validateSecurityReturns = () => {
@@ -621,6 +626,7 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
                 time: time ? new Date(`${date}T${time}`) : new Date(date),
                 deliveryCharges: Number(deliveryCharges),
                 deliveryCost: Number(deliveryCost),
+                discountAmount,
                 paymentMethod,
                 notes: notes || null,
                 gasItems: gasItems.filter(item => item.cylinderType && item.cylinderVariantKey && Number(item.quantity) > 0).map(({ cylinderType, cylinderVariantKey, quantity, pricePerItem, costPrice }) => ({
@@ -1124,6 +1130,41 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
                                         <span>Delivery:</span>
                                         <span>Rs {Number(deliveryCharges).toFixed(2)}</span>
                                     </div>
+                                    {saleGross > 0 && (
+                                        <div className="flex items-center justify-between gap-2 text-gray-600">
+                                            <label htmlFor="b2c-bill-discount" className="shrink-0">Discount:</label>
+                                            <Input
+                                                id="b2c-bill-discount"
+                                                type="number"
+                                                min={0}
+                                                step={1}
+                                                inputMode="numeric"
+                                                value={discountInput || ''}
+                                                onChange={(e) => {
+                                                    const raw = e.target.value;
+                                                    if (raw === '') {
+                                                        setDiscountInput(0);
+                                                        return;
+                                                    }
+                                                    const n = Math.round(Number(raw));
+                                                    setDiscountInput(Number.isFinite(n) && n > 0 ? n : 0);
+                                                }}
+                                                placeholder="0"
+                                                className="bg-white h-8 w-24 text-right"
+                                            />
+                                        </div>
+                                    )}
+                                    {discountAmount > 0 && (
+                                        <div className="flex justify-between text-emerald-700">
+                                            <span>Less discount:</span>
+                                            <span>-Rs {discountAmount.toFixed(2)}</span>
+                                        </div>
+                                    )}
+                                    {discountInput > discountAmount && saleGross > 0 && (
+                                        <p className="text-[11px] text-amber-700">
+                                            Discount is limited to the gas, accessory, and delivery total.
+                                        </p>
+                                    )}
                                     <div className="flex justify-between font-bold text-lg text-gray-900 border-t pt-2 mt-2">
                                         <span>Total:</span>
                                         <span className="text-blue-600">Rs {finalTotal.toFixed(2)}</span>

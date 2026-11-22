@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db';
 import { regionScopedWhere } from '@/lib/region';
+import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 import {
   buildPaymentMethodTotals,
   emptyPaymentMethodTotals,
@@ -171,6 +172,7 @@ export async function buildBankLedgerEntries(
         finalAmount: true,
         totalAmount: true,
         deliveryCharges: true,
+        discountAmount: true,
         paymentMethod: true,
         notes: true,
         createdBy: true,
@@ -486,7 +488,10 @@ export async function buildBankLedgerEntries(
     const accAmount = tx.accessoryItems.reduce((sum, item) => sum + Number(item.totalPrice || 0), 0);
     const depositAmount = depositItems.reduce((sum, item) => sum + Number(item.totalPrice || 0), 0);
     const deliveryAmount = Number(tx.deliveryCharges || 0);
-    const salesAmount = gasAmount + accAmount + deliveryAmount;
+    const salesAmount = Math.max(
+      0,
+      gasAmount + accAmount + deliveryAmount - billDiscountAmount(tx.discountAmount)
+    );
 
     const hasSales = salesAmount > 0;
     const hasDeposit = depositAmount > 0;
@@ -938,7 +943,7 @@ export async function getAllWalletsOpeningNets(params: {
                   COALESCE((SELECT SUM("totalPrice") FROM b2c_transaction_gas_items WHERE "transactionId" = t.id), 0) +
                   COALESCE((SELECT SUM("totalPrice") FROM b2c_transaction_accessory_items WHERE "transactionId" = t.id), 0) +
                   COALESCE((SELECT SUM("totalPrice") FROM b2c_transaction_security_items WHERE "transactionId" = t.id AND "isReturn" = false), 0) +
-                  COALESCE(t."deliveryCharges", 0)
+                  COALESCE(t."deliveryCharges", 0) - COALESCE(t."discountAmount", 0)
                 )
                 ELSE (
                   CASE
@@ -1198,7 +1203,7 @@ export async function sumBankLedgerInOut(params: {
                 COALESCE((SELECT SUM("totalPrice") FROM b2c_transaction_gas_items WHERE "transactionId" = t.id), 0) +
                 COALESCE((SELECT SUM("totalPrice") FROM b2c_transaction_accessory_items WHERE "transactionId" = t.id), 0) +
                 COALESCE((SELECT SUM("totalPrice") FROM b2c_transaction_security_items WHERE "transactionId" = t.id AND "isReturn" = false), 0) +
-                COALESCE(t."deliveryCharges", 0)
+                COALESCE(t."deliveryCharges", 0) - COALESCE(t."discountAmount", 0)
               )
               ELSE (
                 CASE
@@ -1225,7 +1230,7 @@ export async function sumBankLedgerInOut(params: {
                 COALESCE((SELECT SUM("totalPrice") FROM b2c_transaction_gas_items WHERE "transactionId" = t.id), 0) +
                 COALESCE((SELECT SUM("totalPrice") FROM b2c_transaction_accessory_items WHERE "transactionId" = t.id), 0) +
                 COALESCE((SELECT SUM("totalPrice") FROM b2c_transaction_security_items WHERE "transactionId" = t.id AND "isReturn" = false), 0) +
-                COALESCE(t."deliveryCharges", 0)
+                COALESCE(t."deliveryCharges", 0) - COALESCE(t."discountAmount", 0)
               )
               ELSE (
                 CASE

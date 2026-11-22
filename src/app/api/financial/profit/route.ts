@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
                     totalPrice: true,
                     totalCost: true,
                     profitMargin: true,
-                    transaction: { select: { date: true } },
+                    transaction: { select: { id: true, date: true, discountAmount: true } },
                 },
             }),
             prisma.b2CTransactionAccessoryItem.findMany({
@@ -81,7 +81,7 @@ export async function GET(request: NextRequest) {
                     totalPrice: true,
                     totalCost: true,
                     profitMargin: true,
-                    transaction: { select: { date: true } },
+                    transaction: { select: { id: true, date: true, discountAmount: true } },
                 },
             }),
             prisma.b2BTransactionItem.findMany({
@@ -172,23 +172,34 @@ export async function GET(request: NextRequest) {
             { qty: number; revenue: number; cost: number; profit: number }
         >();
 
+        const b2cDiscountSeen = new Set<string>();
         b2cGasItems.forEach((item) => {
             const key = item.cylinderType;
+            const billDiscount = discountOnce(
+                b2cDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
             const existing = cylinderMap.get(key) || { qty: 0, revenue: 0, cost: 0, profit: 0 };
             existing.qty += item.quantity;
-            existing.revenue += Number(item.totalPrice);
+            existing.revenue += Number(item.totalPrice) - billDiscount;
             existing.cost += Number(item.totalCost || 0);
-            existing.profit += Number(item.profitMargin || 0);
+            existing.profit += Number(item.profitMargin || 0) - billDiscount;
             cylinderMap.set(key, existing);
         });
 
         b2cAccessoryItems.forEach((item) => {
             const key = item.productName;
+            const billDiscount = discountOnce(
+                b2cDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
             const existing = accessoryMap.get(key) || { qty: 0, revenue: 0, cost: 0, profit: 0 };
             existing.qty += item.quantity;
-            existing.revenue += Number(item.totalPrice);
+            existing.revenue += Number(item.totalPrice) - billDiscount;
             existing.cost += Number(item.totalCost || 0);
-            existing.profit += Number(item.profitMargin || 0);
+            existing.profit += Number(item.profitMargin || 0) - billDiscount;
             accessoryMap.set(key, existing);
         });
 
@@ -297,13 +308,24 @@ export async function GET(request: NextRequest) {
             profit: 0,
         }));
 
+        const b2cChartDiscountSeen = new Set<string>();
         for (const item of chartB2cGas) {
             const idx = findChartBucketIndex(chartBuckets, item.transaction.date);
-            if (idx >= 0) chartData[idx].profit += Number(item.profitMargin || 0);
+            if (idx < 0) continue;
+            chartData[idx].profit += Number(item.profitMargin || 0) - discountOnce(
+                b2cChartDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
         }
         for (const item of chartB2cAcc) {
             const idx = findChartBucketIndex(chartBuckets, item.transaction.date);
-            if (idx >= 0) chartData[idx].profit += Number(item.profitMargin || 0);
+            if (idx < 0) continue;
+            chartData[idx].profit += Number(item.profitMargin || 0) - discountOnce(
+                b2cChartDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
         }
         const chartDiscountSeen = new Set<string>();
         for (const item of chartB2bItems) {

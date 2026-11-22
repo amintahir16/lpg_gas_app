@@ -90,6 +90,7 @@ interface B2CTransaction {
   paidAmount?: number;
   deliveryCharges: number;
   finalAmount: number;
+  discountAmount?: number | null;
   actualProfit: number;
   paymentMethod: string;
   notes?: string;
@@ -902,6 +903,11 @@ export default function B2CCustomerDetailPage() {
                               Delivery: {formatCurrency(tx.deliveryCharges)}
                             </div>
                           )}
+                          {Number(tx.discountAmount) > 0 && (
+                            <div className="text-xs font-medium text-emerald-700 mt-1">
+                              Discount {formatCurrency(Number(tx.discountAmount))}
+                            </div>
+                          )}
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">
@@ -1271,6 +1277,12 @@ export default function B2CCustomerDetailPage() {
                       <div className="flex justify-between items-center p-3 bg-gray-50 rounded font-semibold border border-gray-200">
                         <span className="text-gray-900">Delivery Charges</span>
                         <span className="text-gray-900">{formatCurrency(selectedTransaction.deliveryCharges)}</span>
+                      </div>
+                    )}
+                    {Number(selectedTransaction.discountAmount) > 0 && (
+                      <div className="flex justify-between items-center p-3 bg-emerald-50 rounded font-semibold border border-emerald-200">
+                        <span className="text-emerald-800">Discount</span>
+                        <span className="text-emerald-800">-{formatCurrency(Number(selectedTransaction.discountAmount))}</span>
                       </div>
                     )}
 

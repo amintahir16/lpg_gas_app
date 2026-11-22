@@ -6,6 +6,7 @@ import { getCylinderTypeDisplayName } from '@/lib/cylinder-utils';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { logoBase64 } from '@/lib/logoBase64';
 import { formatPaymentMethodLabel } from '@/lib/payment-methods';
+import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 
 // Helper function to format currency
 function formatCurrency(amount: number): string {
@@ -279,6 +280,17 @@ async function generatePDF(transaction: any, customer: any, cylinderTypeMap: Map
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(15, 23, 42);
     doc.text(formatCurrencyRs(deliveryCharges), innerRight, y, { align: 'right' });
+    y += 5.5;
+  }
+
+  const discountTotal = billDiscountAmount(transaction.discountAmount);
+  if (discountTotal > 0) {
+    checkPageBreak(8);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(22, 163, 74);
+    doc.text('Discount', innerLeft, y);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`-${formatCurrencyRs(discountTotal)}`, innerRight, y, { align: 'right' });
     y += 5.5;
   }
 

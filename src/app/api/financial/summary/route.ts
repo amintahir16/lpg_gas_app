@@ -6,7 +6,7 @@ import { resolveFinancialPeriod } from '@/lib/financial-period';
 import { DEFAULT_WALLETS, buildPaymentMethodTotals, type BankWalletOption } from '@/lib/payment-methods';
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
-import { discountOnce } from '@/lib/b2b-bill-discount';
+import { billDiscountAmount, discountOnce } from '@/lib/b2b-bill-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 import { getAllWalletsOpeningNets } from '@/lib/bank-ledger-query';
 
@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
                         voided: false,
                         ...txRegionScope,
                     },
-                    _sum: { deliveryCharges: true },
+                    _sum: { deliveryCharges: true, discountAmount: true },
                 }),
                 prisma.b2BTransactionItem.findMany({
                     where: {
@@ -109,7 +109,8 @@ export async function GET(request: NextRequest) {
         const b2cSalesRevenue =
             Number(b2cGasRev._sum.totalPrice || 0) +
             Number(b2cAccRev._sum.totalPrice || 0) +
-            Number(b2cDeliveryRev._sum.deliveryCharges || 0);
+            Number(b2cDeliveryRev._sum.deliveryCharges || 0) -
+            Number(b2cDeliveryRev._sum.discountAmount || 0);
 
         const revenueDiscountSeen = new Set<string>();
         const b2bSalesRevenue = b2bItems.reduce((sum, item) => {
@@ -252,6 +253,7 @@ export async function GET(request: NextRequest) {
                     finalAmount: true,
                     totalAmount: true,
                     deliveryCharges: true,
+                    discountAmount: true,
                     paymentMethod: true,
                     gasItems: { select: { totalPrice: true } },
                     accessoryItems: { select: { totalPrice: true } },
@@ -353,7 +355,7 @@ export async function GET(request: NextRequest) {
                 (tx.securityItems?.length || 0) > 0;
 
             if (hasLineItems) {
-                const inAmount = gasAmount + accAmount + depositAmount + Number(tx.deliveryCharges || 0);
+                const inAmount = gasAmount + accAmount + depositAmount + Number(tx.deliveryCharges || 0) - billDiscountAmount(tx.discountAmount);
                 if (inAmount > 0) {
                     b2cCollections.push({ method: tx.paymentMethod, amount: inAmount });
                 }

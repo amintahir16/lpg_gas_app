@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { regionScopedWhere } from '@/lib/region';
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
+import { discountOnce } from '@/lib/b2b-bill-discount';
 
 export interface ProductsSoldItem {
     name: string;
@@ -32,7 +33,12 @@ export async function getProductsSoldData({
                     ...txRegionScope,
                 },
             },
-            select: { cylinderType: true, quantity: true, totalPrice: true },
+            select: {
+                cylinderType: true,
+                quantity: true,
+                totalPrice: true,
+                transaction: { select: { id: true, discountAmount: true } },
+            },
         }),
         prisma.b2CTransactionAccessoryItem.findMany({
             where: {
@@ -42,7 +48,12 @@ export async function getProductsSoldData({
                     ...txRegionScope,
                 },
             },
-            select: { productName: true, quantity: true, totalPrice: true },
+            select: {
+                productName: true,
+                quantity: true,
+                totalPrice: true,
+                transaction: { select: { id: true, discountAmount: true } },
+            },
         }),
         prisma.b2BTransactionItem.findMany({
             where: {
@@ -65,9 +76,11 @@ export async function getProductsSoldData({
                 buybackRate: true,
                 transaction: {
                     select: {
+                        id: true,
                         notes: true,
                         paymentReference: true,
                         totalAmount: true,
+                        discountAmount: true,
                         transactionType: true,
                     },
                 },
@@ -90,14 +103,20 @@ export async function getProductsSoldData({
     const cylinderMap = new Map<string, { qty: number; revenue: number }>();
     const accessoryMap = new Map<string, { qty: number; revenue: number }>();
 
+    const b2cDiscountSeen = new Set<string>();
     b2cGasItems.forEach((item) => {
         const key = item.cylinderType;
         const existing = cylinderMap.get(key) || { qty: 0, revenue: 0 };
         existing.qty += item.quantity;
-        existing.revenue += Number(item.totalPrice);
+        existing.revenue += Number(item.totalPrice) - discountOnce(
+            b2cDiscountSeen,
+            item.transaction.id,
+            item.transaction.discountAmount
+        );
         cylinderMap.set(key, existing);
     });
 
+    const b2bDiscountSeen = new Set<string>();
     b2bItems.forEach((item) => {
         // Opening cylinder dues must not inflate sold qty / revenue
         if (isOpeningDuesSaleItem(item.transaction, item)) return;
@@ -105,7 +124,11 @@ export async function getProductsSoldData({
         if (isB2bReturnOrBuybackLine(item)) return;
 
         const qty = Number(item.quantity);
-        const revenue = Number(item.totalPrice);
+        const revenue = Number(item.totalPrice) - discountOnce(
+            b2bDiscountSeen,
+            item.transaction.id,
+            item.transaction.discountAmount
+        );
         if (item.cylinderType) {
             const key = item.cylinderType;
             const existing = cylinderMap.get(key) || { qty: 0, revenue: 0 };
@@ -125,7 +148,11 @@ export async function getProductsSoldData({
         const key = item.productName;
         const existing = accessoryMap.get(key) || { qty: 0, revenue: 0 };
         existing.qty += item.quantity;
-        existing.revenue += Number(item.totalPrice);
+        existing.revenue += Number(item.totalPrice) - discountOnce(
+            b2cDiscountSeen,
+            item.transaction.id,
+            item.transaction.discountAmount
+        );
         accessoryMap.set(key, existing);
     });
 

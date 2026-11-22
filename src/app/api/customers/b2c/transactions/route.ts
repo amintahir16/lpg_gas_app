@@ -19,6 +19,7 @@ import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { buildCylinderVariantSummary } from '@/lib/cylinder-variant-summary';
 import { normalizePaymentMethodKey } from '@/lib/payment-methods';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
+import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 
 // Define types for transaction items
 interface TransactionGasItem {
@@ -140,24 +141,37 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Generate per-customer sequential bill number
-    const updatedCustomer = await prisma.b2CCustomer.update({
-      where: { id: customerId },
-      data: { billSequence: { increment: 1 } }
-    });
-
-    // Simple sequential number: 1, 2, 3...
-    const billSno = updatedCustomer.billSequence.toString();
-
-    // Calculate revenue totals
+    // Calculate revenue totals before taking a bill number, so a rejected discount does not skip a number.
     const gasTotal = gasItems.reduce((sum: number, item: TransactionGasItem) => sum + (item.pricePerItem * item.quantity), 0);
     const securityTotal = securityItems.reduce((sum: number, item: TransactionSecurityItem) => sum + (item.pricePerItem * item.quantity), 0);
     // Accessories: use totalPrice if provided (from ProfessionalAccessorySelector), otherwise calculate
     const accessoryTotal = accessoryItems.reduce((sum: number, item: TransactionAccessoryItem) => {
       return sum + (item.totalPrice || (item.pricePerItem * item.quantity));
     }, 0);
-    const totalAmount = gasTotal + securityTotal + accessoryTotal;
-    const finalAmount = totalAmount + Number(deliveryCharges);
+    const deliveryChargeAmount = Number(deliveryCharges) || 0;
+    const discountableGross = Math.round(gasTotal + accessoryTotal + deliveryChargeAmount);
+    const discountAmount = billDiscountAmount(body.discountAmount);
+    if (discountAmount > 0 && discountableGross <= 0) {
+      return NextResponse.json(
+        { error: 'Discount can only be applied to gas, accessories, or delivery charges.' },
+        { status: 400 }
+      );
+    }
+    if (discountAmount > discountableGross) {
+      return NextResponse.json(
+        { error: 'Discount cannot be more than the gas, accessory, and delivery total.' },
+        { status: 400 }
+      );
+    }
+    const totalAmount = gasTotal + securityTotal + accessoryTotal - discountAmount;
+    const finalAmount = totalAmount + deliveryChargeAmount;
+
+    // Generate per-customer sequential bill number
+    const updatedCustomer = await prisma.b2CCustomer.update({
+      where: { id: customerId },
+      data: { billSequence: { increment: 1 } }
+    });
+    const billSno = updatedCustomer.billSequence.toString();
 
     // Calculate cost totals
     // Calculate cost totals
@@ -189,11 +203,12 @@ export async function POST(request: NextRequest) {
     }, 0);
 
     const accessoryProfit = accessoryTotal - accessoryCost;
-    const deliveryProfit = Number(deliveryCharges) - Number(deliveryCost || 0);
+    const deliveryProfit = deliveryChargeAmount - Number(deliveryCost || 0);
 
     const totalCost = gasCost + accessoryCost;
-    // Note: actualProfit will be updated inside transaction to include security return deductions
-    const actualProfit = gasProfit + accessoryProfit + deliveryProfit;
+    // Note: actualProfit will be updated inside transaction to include security return deductions.
+    // The bill discount reduces profit once; line prices stay unchanged.
+    const actualProfit = gasProfit + accessoryProfit + deliveryProfit - discountAmount;
 
     // Parse transaction date and time
     const txDate = new Date(date);
@@ -229,7 +244,8 @@ export async function POST(request: NextRequest) {
           date: txDate,
           time: txTime,
           totalAmount,
-          deliveryCharges: Number(deliveryCharges),
+          deliveryCharges: deliveryChargeAmount,
+          discountAmount,
           finalAmount,
           totalCost,
           deliveryCost: Number(deliveryCost || 0),
@@ -579,6 +595,7 @@ export async function POST(request: NextRequest) {
         `Customer: ${customerName}`,
         `Bill #: ${billSno}`,
         `Total: Rs ${Number(finalAmount).toLocaleString()}`,
+        ...(discountAmount > 0 ? [`Discount: Rs ${discountAmount.toLocaleString()}`] : []),
       ];
       if (methodKey) detailsParts.push(`Method: ${methodKey}`);
       if (gasItems.length) detailsParts.push(`Gas items: ${gasItems.length}`);

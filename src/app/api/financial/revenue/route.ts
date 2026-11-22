@@ -11,7 +11,7 @@ import {
 } from '@/lib/financial-period';
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
-import { discountOnce } from '@/lib/b2b-bill-discount';
+import { billDiscountAmount, discountOnce } from '@/lib/b2b-bill-discount';
 
 export async function GET(request: NextRequest) {
     try {
@@ -38,7 +38,12 @@ export async function GET(request: NextRequest) {
                         ...txRegionScope,
                     },
                 },
-                select: { cylinderType: true, quantity: true, totalPrice: true },
+                select: {
+                    cylinderType: true,
+                    quantity: true,
+                    totalPrice: true,
+                    transaction: { select: { id: true, discountAmount: true } },
+                },
             }),
             prisma.b2CTransactionAccessoryItem.findMany({
                 where: {
@@ -48,7 +53,12 @@ export async function GET(request: NextRequest) {
                         ...txRegionScope,
                     },
                 },
-                select: { productName: true, quantity: true, totalPrice: true },
+                select: {
+                    productName: true,
+                    quantity: true,
+                    totalPrice: true,
+                    transaction: { select: { id: true, discountAmount: true } },
+                },
             }),
             prisma.b2BTransactionItem.findMany({
                 where: {
@@ -111,6 +121,7 @@ export async function GET(request: NextRequest) {
                     finalAmount: true,
                     totalAmount: true,
                     deliveryCharges: true,
+                    discountAmount: true,
                     paymentMethod: true,
                     gasItems: { select: { totalPrice: true } },
                     accessoryItems: { select: { totalPrice: true } },
@@ -131,11 +142,16 @@ export async function GET(request: NextRequest) {
         const cylinderMap = new Map<string, { qty: number; revenue: number }>();
         const accessoryMap = new Map<string, { qty: number; revenue: number }>();
 
+        const b2cDiscountSeen = new Set<string>();
         b2cGasItems.forEach((item) => {
             const key = item.cylinderType;
             const existing = cylinderMap.get(key) || { qty: 0, revenue: 0 };
             existing.qty += item.quantity;
-            existing.revenue += Number(item.totalPrice);
+            existing.revenue += Number(item.totalPrice) - discountOnce(
+                b2cDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
             cylinderMap.set(key, existing);
         });
 
@@ -170,7 +186,11 @@ export async function GET(request: NextRequest) {
             const key = item.productName;
             const existing = accessoryMap.get(key) || { qty: 0, revenue: 0 };
             existing.qty += item.quantity;
-            existing.revenue += Number(item.totalPrice);
+            existing.revenue += Number(item.totalPrice) - discountOnce(
+                b2cDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
             accessoryMap.set(key, existing);
         });
 
@@ -236,7 +256,7 @@ export async function GET(request: NextRequest) {
                 (tx.securityItems?.length || 0) > 0;
 
             if (hasLineItems) {
-                const inAmount = gasAmount + accAmount + depositAmount + Number(tx.deliveryCharges || 0);
+                const inAmount = gasAmount + accAmount + depositAmount + Number(tx.deliveryCharges || 0) - billDiscountAmount(tx.discountAmount);
                 if (inAmount > 0) {
                     b2cCollections.push({ method: tx.paymentMethod, amount: inAmount });
                 }
@@ -277,7 +297,7 @@ export async function GET(request: NextRequest) {
                 },
                 select: {
                     totalPrice: true,
-                    transaction: { select: { date: true } },
+                    transaction: { select: { id: true, date: true, discountAmount: true } },
                 },
             }),
             prisma.b2CTransactionAccessoryItem.findMany({
@@ -290,7 +310,7 @@ export async function GET(request: NextRequest) {
                 },
                 select: {
                     totalPrice: true,
-                    transaction: { select: { date: true } },
+                    transaction: { select: { id: true, date: true, discountAmount: true } },
                 },
             }),
             prisma.b2BTransactionItem.findMany({
@@ -338,13 +358,24 @@ export async function GET(request: NextRequest) {
             accessories: 0,
         }));
 
+        const b2cChartDiscountSeen = new Set<string>();
         for (const item of chartB2cGas) {
             const idx = findChartBucketIndex(chartBuckets, item.transaction.date);
-            if (idx >= 0) chartData[idx].cylinders += Number(item.totalPrice || 0);
+            if (idx < 0) continue;
+            chartData[idx].cylinders += Number(item.totalPrice || 0) - discountOnce(
+                b2cChartDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
         }
         for (const item of chartB2cAcc) {
             const idx = findChartBucketIndex(chartBuckets, item.transaction.date);
-            if (idx >= 0) chartData[idx].accessories += Number(item.totalPrice || 0);
+            if (idx < 0) continue;
+            chartData[idx].accessories += Number(item.totalPrice || 0) - discountOnce(
+                b2cChartDiscountSeen,
+                item.transaction.id,
+                item.transaction.discountAmount
+            );
         }
         const chartDiscountSeen = new Set<string>();
         for (const item of chartB2bItems) {

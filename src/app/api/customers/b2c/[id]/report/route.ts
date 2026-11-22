@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth';
 import { getCylinderTypeDisplayName } from '@/lib/cylinder-utils';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { sortTransactionsNewestFirst } from '@/lib/transaction-display-sort';
+import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 import { formatPaymentMethodLabel } from '@/lib/payment-methods';
 import { logoBase64 } from '@/lib/logoBase64';
 
@@ -249,7 +250,7 @@ async function generatePDF(
     const gasAmount = (transaction.gasItems || []).reduce((sum: number, g: any) => sum + Number(g.totalPrice || 0), 0);
     const accAmount = (transaction.accessoryItems || []).reduce((sum: number, a: any) => sum + Number(a.totalPrice || 0), 0);
     const delivery = Number(transaction.deliveryCharges || 0);
-    const txSales = gasAmount + accAmount + delivery;
+    const txSales = gasAmount + accAmount + delivery - billDiscountAmount(transaction.discountAmount);
 
     const txDeposit = (transaction.securityItems || [])
       .filter((s: any) => !s.isReturn)
