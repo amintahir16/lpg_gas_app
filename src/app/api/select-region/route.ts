@@ -19,7 +19,7 @@ export async function GET() {
     }
 
     const role = session.user.role;
-    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
+    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN' && role !== 'DELIVERY_GUY') {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     const role = session.user.role;
-    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
+    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN' && role !== 'DELIVERY_GUY') {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -119,7 +119,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (role === 'ADMIN') {
+    if (role === 'ADMIN' || role === 'DELIVERY_GUY') {
       const accessible = await getAccessibleRegionsForUser(session.user.id);
       if (!accessible.ids.includes(regionId)) {
         return NextResponse.json(
@@ -161,14 +161,14 @@ export async function DELETE() {
     }
 
     const role = session.user.role;
-    if (role !== 'SUPER_ADMIN' && role !== 'ADMIN') {
+    if (role !== 'SUPER_ADMIN' && role !== 'ADMIN' && role !== 'DELIVERY_GUY') {
       return NextResponse.json(
-        { error: 'Forbidden', message: 'Only ADMINs can clear the active region.' },
+        { error: 'Forbidden', message: 'Only staff can clear the active region.' },
         { status: 403 }
       );
     }
 
-    if (role === 'ADMIN') {
+    if (role === 'ADMIN' || role === 'DELIVERY_GUY') {
       const accessible = await getAccessibleRegionsForUser(session.user.id);
       if (accessible.ids.length <= 1) {
         return NextResponse.json(

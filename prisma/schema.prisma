@@ -903,6 +903,7 @@ enum Role {
   ADMIN
   SUPER_ADMIN
   VENDOR
+  DELIVERY_GUY
 }
 
 enum CustomerType {

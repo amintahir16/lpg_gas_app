@@ -1556,6 +1556,7 @@ export default function B2BCustomerDetailPage() {
   // Both SUPER_ADMIN and ADMIN always see both "Add Balance" and "Add Cylinder Dues" buttons.
   const isAuthorizedAdmin =
     session?.user?.role === 'SUPER_ADMIN' || session?.user?.role === 'ADMIN';
+  const isDeliveryGuy = session?.user?.role === 'DELIVERY_GUY';
   const showAddBalanceButton = !loading && !!customer && isAuthorizedAdmin;
   const showAddDuesButton = !loading && !!customer && isAuthorizedAdmin;
 
@@ -2115,10 +2116,14 @@ export default function B2BCustomerDetailPage() {
             </div>
 
             {/* Quick Actions - Unified Transaction */}
-            <div className="space-y-2 pt-1">
+            <div
+              className="space-y-2 pt-1"
+              title={isDeliveryGuy ? 'Delivery staff can view customers but cannot record transactions' : undefined}
+            >
               <Button
                 type="button"
                 size="sm"
+                disabled={isDeliveryGuy}
                 onClick={() => {
                   setTransactionType('UNIFIED');
                   resetUnifiedForm();
@@ -2132,7 +2137,9 @@ export default function B2BCustomerDetailPage() {
                 New Transaction
               </Button>
               <p className="text-[10px] text-gray-500 text-center">
-                Sale, Payment, Buyback & Returns in one transaction
+                {isDeliveryGuy
+                  ? 'Delivery staff can view this customer but cannot record transactions'
+                  : 'Sale, Payment, Buyback & Returns in one transaction'}
               </p>
             </div>
           </CardContent>

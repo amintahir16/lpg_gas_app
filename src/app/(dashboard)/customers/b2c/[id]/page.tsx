@@ -449,6 +449,8 @@ export default function B2CCustomerDetailPage() {
     }
   };
 
+  const isDeliveryGuy = session?.user?.role === 'DELIVERY_GUY';
+
   if (loading && !customer) {
     return (
       <div className="space-y-6 max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
@@ -681,15 +683,24 @@ export default function B2CCustomerDetailPage() {
             </div>
 
             {/* New Transaction Button */}
-            <div className="space-y-2 pt-1">
+            <div
+              className="space-y-2 pt-1"
+              title={isDeliveryGuy ? 'Delivery staff can view customers but cannot record transactions' : undefined}
+            >
               <Button
                 size="sm"
+                disabled={isDeliveryGuy}
                 onClick={() => setShowTransactionModal(true)}
                 className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white shadow-md h-9"
               >
                 <PlusIcon className="w-4 h-4 mr-2" />
                 New Transaction
               </Button>
+              {isDeliveryGuy && (
+                <p className="text-[10px] text-gray-500 text-center">
+                  Delivery staff can view this customer but cannot record transactions
+                </p>
+              )}
             </div>
           </CardContent>
         </Card>

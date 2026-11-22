@@ -26,6 +26,7 @@ import {
     DialogFooter
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
+import { CustomSelect } from '@/components/ui/select-custom';
 import RegionMultiSelect from '@/components/RegionMultiSelect';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -80,6 +81,7 @@ export default function TeamManagementPage() {
         email: '',
         phone: '',
         cnic: '',
+        role: 'ADMIN' as 'ADMIN' | 'DELIVERY_GUY',
         password: '',
         confirmPassword: '',
         regionIds: [] as string[],
@@ -154,7 +156,7 @@ export default function TeamManagementPage() {
         }
 
         if (formData.regionIds.length === 0) {
-            setError('Please assign this admin to at least one branch.');
+            setError(`Please assign this ${formData.role === 'DELIVERY_GUY' ? 'delivery guy' : 'user'} to at least one branch.`);
             setIsSubmitting(false);
             return;
         }
@@ -184,6 +186,7 @@ export default function TeamManagementPage() {
                 email: '',
                 phone: '',
                 cnic: '',
+                role: 'ADMIN',
                 password: '',
                 confirmPassword: '',
                 regionIds: [],
@@ -220,14 +223,14 @@ export default function TeamManagementPage() {
                     <DialogTrigger asChild>
                         <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white shadow-sm h-8 text-xs">
                             <UserPlusIcon className="w-3 h-3 mr-2" />
-                            Add Team Member
+                            Add User
                         </Button>
                     </DialogTrigger>
                     <DialogContent className="sm:max-w-[500px]">
                         <DialogHeader>
-                            <DialogTitle>Add New Admin</DialogTitle>
+                            <DialogTitle>Add New User</DialogTitle>
                             <DialogDescription>
-                                Create a new admin account. They will have full access to manage the system.
+                                Create a new user account. Choose Admin or Delivery Guy role.
                             </DialogDescription>
                         </DialogHeader>
 
@@ -322,6 +325,25 @@ export default function TeamManagementPage() {
                             </div>
 
                             <div className="space-y-1.5">
+                                <Label htmlFor="role" className="text-xs font-medium text-gray-700">Role</Label>
+                                <CustomSelect
+                                    name="role"
+                                    value={formData.role}
+                                    onChange={(value) => setFormData(prev => ({ ...prev, role: value as 'ADMIN' | 'DELIVERY_GUY' }))}
+                                    options={[
+                                        { value: 'ADMIN', label: 'Admin (Full Operational Access)' },
+                                        { value: 'DELIVERY_GUY', label: 'Delivery Guy (Customers & Reports Only)' },
+                                    ]}
+                                    buttonClassName="h-9 text-sm bg-gray-50/50 hover:bg-gray-50"
+                                />
+                                <p className="text-[11px] text-gray-500 leading-snug">
+                                    {formData.role === 'DELIVERY_GUY'
+                                        ? 'Delivery Guy is restricted exclusively to the Customers page and transaction report downloads.'
+                                        : 'Admin has operational access to dashboard, customers, inventory, expenses, and reports.'}
+                                </p>
+                            </div>
+
+                            <div className="space-y-1.5">
                                 <Label htmlFor="regionIds" className="text-xs font-medium text-gray-700 flex items-center gap-2">
                                     <BuildingOffice2Icon className="w-3.5 h-3.5 text-gray-400" />
                                     Assign to Branch{formData.regionIds.length > 1 ? 'es' : ''}
@@ -377,7 +399,7 @@ export default function TeamManagementPage() {
                                     Cancel
                                 </Button>
                                 <Button type="submit" disabled={isSubmitting} size="sm" className="bg-blue-600 hover:bg-blue-700 h-9 px-6 shadow-sm">
-                                    {isSubmitting ? 'Creating...' : 'Create Admin'}
+                                    {isSubmitting ? 'Creating...' : 'Create User'}
                                 </Button>
                             </DialogFooter>
                         </form>
@@ -463,7 +485,16 @@ export default function TeamManagementPage() {
                                             </div>
                                         </td>
                                         <td className="px-4 py-3">
-                                            <Badge variant={member.role === 'SUPER_ADMIN' ? 'default' : 'secondary'} className={`text-xs px-2 py-0.5 ${member.role === 'SUPER_ADMIN' ? 'bg-purple-100 text-purple-700 hover:bg-purple-200' : 'bg-blue-50 text-blue-700 hover:bg-blue-100'}`}>
+                                            <Badge
+                                                variant={member.role === 'SUPER_ADMIN' ? 'default' : 'secondary'}
+                                                className={`text-xs px-2 py-0.5 ${
+                                                    member.role === 'SUPER_ADMIN'
+                                                        ? 'bg-purple-100 text-purple-700 hover:bg-purple-200'
+                                                        : member.role === 'DELIVERY_GUY'
+                                                        ? 'bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200'
+                                                        : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                                                }`}
+                                            >
                                                 {member.role.replace('_', ' ')}
                                             </Badge>
                                         </td>

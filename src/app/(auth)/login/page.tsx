@@ -32,15 +32,23 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const { data: session, status } = useSession();
 
-  /** Default landing for admin accounts: branch picker first; dashboards still use ?callbackUrl= */
-  const callbackUrl = searchParams.get('callbackUrl') || '/select-region';
+  /** Default landing for staff accounts: branch picker first; dashboards/customers still use ?callbackUrl= */
+  const defaultLanding = session?.user?.role === 'DELIVERY_GUY' ? '/select-region?callbackUrl=/customers' : '/select-region';
+  const callbackUrl = searchParams.get('callbackUrl') || defaultLanding;
 
   // Handle redirect when session is available
   useEffect(() => {
     if (status === 'authenticated' && session) {
-      router.push(callbackUrl);
+      const explicitCallback = searchParams.get('callbackUrl');
+      if (explicitCallback) {
+        router.push(explicitCallback);
+      } else if (session.user?.role === 'DELIVERY_GUY') {
+        router.push('/customers');
+      } else {
+        router.push('/select-region');
+      }
     }
-  }, [session, status, router, callbackUrl]);
+  }, [session, status, router, searchParams]);
 
   // Show loading while checking session
   if (status === 'loading') {
@@ -56,7 +64,14 @@ function LoginForm() {
 
   // Don't render login form if already authenticated
   if (status === 'authenticated') {
-    return null;
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
+          <p className="mt-4 text-gray-600 font-medium">Redirecting...</p>
+        </div>
+      </div>
+    );
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -77,9 +92,23 @@ function LoginForm() {
         setIsLoading(false);
       } else {
         setSuccess('Login successful! Redirecting...');
-        setTimeout(() => {
-          router.push(callbackUrl);
-        }, 1000);
+        setTimeout(async () => {
+          try {
+            const sessionRes = await fetch('/api/auth/session');
+            const sessionData = await sessionRes.json();
+            const role = sessionData?.user?.role;
+            const explicitCallback = searchParams.get('callbackUrl');
+            if (explicitCallback) {
+              router.push(explicitCallback);
+            } else if (role === 'DELIVERY_GUY') {
+              router.push('/customers');
+            } else {
+              router.push('/select-region');
+            }
+          } catch {
+            router.push(searchParams.get('callbackUrl') || '/select-region');
+          }
+        }, 500);
       }
     } catch (error) {
       setError('An error occurred during login. Please try again.');
@@ -205,8 +234,8 @@ function LoginForm() {
         <div className="text-center">
           <p className="text-xs text-gray-500">
             By signing in, you agree to our{' '}
-            <Link 
-              href="/terms" 
+            <Link
+              href="/terms"
               onClick={(e) => {
                 e.preventDefault();
                 openLegalModal('terms');
@@ -216,8 +245,8 @@ function LoginForm() {
               Terms of Service
             </Link>{' '}
             and{' '}
-            <Link 
-              href="/privacy" 
+            <Link
+              href="/privacy"
               onClick={(e) => {
                 e.preventDefault();
                 openLegalModal('privacy');

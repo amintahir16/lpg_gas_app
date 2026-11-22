@@ -309,9 +309,9 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
 
         try {
             const payload: Record<string, unknown> = { ...formData };
-            // Only send branch assignments for ADMIN — SUPER_ADMINs aren't
+            // Only send branch assignments for ADMIN or DELIVERY_GUY — SUPER_ADMINs aren't
             // region-scoped, so the API ignores `regionIds` for them anyway.
-            if (member?.role !== 'ADMIN') {
+            if (member?.role !== 'ADMIN' && member?.role !== 'DELIVERY_GUY') {
                 delete payload.regionIds;
             } else {
                 payload.regionIds = formData.regionIds;
@@ -392,7 +392,7 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                             <div>
                                 <CardTitle className="text-xl font-bold">{member.name}</CardTitle>
                                 <div className="text-sm text-gray-600 flex items-center mt-1">
-                                    <Badge variant="secondary" className="mr-2">{member.role}</Badge>
+                                    <Badge variant="secondary" className={`mr-2 ${member.role === 'DELIVERY_GUY' ? 'bg-teal-50 text-teal-700 border-teal-200' : ''}`}>{member.role.replace('_', ' ')}</Badge>
                                     <span className={`h-2 w-2 rounded-full ${member.isActive ? 'bg-green-500' : 'bg-red-500'} mr-2`}></span>
                                     <span className="text-xs">{member.isActive ? 'Active' : 'Inactive'}</span>
                                 </div>
@@ -536,7 +536,7 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                                             </div>
                                         </div>
 
-                                        {member.role === 'ADMIN' && (
+                                        {(member.role === 'ADMIN' || member.role === 'DELIVERY_GUY') && (
                                             <div className="space-y-1.5">
                                                 <Label className="text-xs font-medium text-gray-700 flex items-center gap-2">
                                                     <BuildingOfficeIcon className="w-3.5 h-3.5 text-gray-400" />

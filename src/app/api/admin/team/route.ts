@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
         const search = searchParams.get('search') || '';
 
         const whereClause: any = {
-            role: { in: ['ADMIN', 'SUPER_ADMIN'] }
+            role: { in: ['ADMIN', 'SUPER_ADMIN', 'DELIVERY_GUY'] }
         };
 
         if (search) {
@@ -96,7 +96,8 @@ export async function POST(request: NextRequest) {
         }
 
         const body = await request.json();
-        const { firstName, lastName, email, phone, cnic, password } = body;
+        const { firstName, lastName, email, phone, cnic, password, role: requestedRole } = body;
+        const role = requestedRole === 'DELIVERY_GUY' ? 'DELIVERY_GUY' : 'ADMIN';
         // Accept either `regionIds: string[]` (multi-branch, first = primary) or
         // legacy `regionId: string` (single branch). Empty / missing => error.
         const rawRegionIds: unknown = Array.isArray(body.regionIds)
@@ -182,7 +183,7 @@ export async function POST(request: NextRequest) {
                     phone,
                     cnic,
                     password: hashedPassword,
-                    role: 'ADMIN',
+                    role: role as any,
                     isActive: true,
                     regionId: primaryRegionId,
                 },
@@ -202,11 +203,11 @@ export async function POST(request: NextRequest) {
         await prisma.activityLog.create({
             data: {
                 userId: session.user.id,
-                action: 'CREATED_ADMIN',
+                action: role === 'DELIVERY_GUY' ? 'CREATED_DELIVERY_GUY' : 'CREATED_ADMIN',
                 entityType: 'User',
                 entityId: newUser.id,
-                details: `Created admin account for ${fullName} (${email}) with ${regionIds.length} branch${regionIds.length === 1 ? '' : 'es'}`,
-                metadata: { regionIds, primaryRegionId },
+                details: `Created ${role === 'DELIVERY_GUY' ? 'Delivery Guy' : 'Admin'} account for ${fullName} (${email}) with ${regionIds.length} branch${regionIds.length === 1 ? '' : 'es'}`,
+                metadata: { role, regionIds, primaryRegionId },
             }
         });
 

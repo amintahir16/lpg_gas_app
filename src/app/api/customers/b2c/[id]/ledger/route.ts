@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
-import { requireAdmin, clampLimit } from '@/lib/apiAuth';
+import { requireCustomerAccess, clampLimit } from '@/lib/apiAuth';
 import { sortTransactionsNewestFirst } from '@/lib/transaction-display-sort';
 
 export async function GET(
@@ -9,7 +9,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requireCustomerAccess();
     if (!auth.ok) return auth.response;
     const regionId = getActiveRegionId(request);
     const { searchParams } = new URL(request.url);

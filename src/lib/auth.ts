@@ -75,8 +75,8 @@ export const authOptions: NextAuthOptions = {
           }
 
           // Strict Role Based Access Control
-          // Only allow ADMIN and SUPER_ADMIN to login
-          if (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
+          // Only allow ADMIN, SUPER_ADMIN, and DELIVERY_GUY to login
+          if (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN' && user.role !== 'DELIVERY_GUY') {
             console.warn(`Login attempt denied for user ${user.email} with role ${user.role}`);
             return null;
           }

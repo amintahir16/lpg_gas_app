@@ -5,7 +5,7 @@ import { authOptions } from '@/lib/auth';
 import { logActivity, ActivityAction } from '@/lib/activityLogger';
 import { notifyUserActivity } from '@/lib/superAdminNotifier';
 import { getActiveRegionId, regionScopedWhere, withRegionScope } from '@/lib/region';
-import { requireAdmin, clampLimit } from '@/lib/apiAuth';
+import { requireAdmin, requireCustomerAccess, clampLimit } from '@/lib/apiAuth';
 import { buildCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { isOpeningDuesSaleItem, isOpeningDuesTransaction } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
@@ -22,7 +22,7 @@ import {
 
 export async function GET(request: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requireCustomerAccess();
     if (!auth.ok) return auth.response;
     const regionId = getActiveRegionId(request);
     const { searchParams } = new URL(request.url);

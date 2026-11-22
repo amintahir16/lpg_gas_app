@@ -138,6 +138,9 @@ export async function PUT(
         if (phone) updateData.phone = phone;
         if (cnic) updateData.cnic = cnic;
         if (isActive !== undefined) updateData.isActive = isActive;
+        if (body.role && (body.role === 'ADMIN' || body.role === 'DELIVERY_GUY')) {
+            updateData.role = body.role;
+        }
 
         if (firstName && lastName) {
             updateData.name = `${firstName} ${lastName}`;
@@ -148,13 +151,13 @@ export async function PUT(
         }
 
         // Resolve region changes (SUPER_ADMIN superpower).
-        // Only meaningful for ADMIN users; SUPER_ADMINs are not region-scoped.
+        // Meaningful for ADMIN and DELIVERY_GUY users; SUPER_ADMINs are not region-scoped.
         let regionChange: {
             from: { primary: string | null; ids: string[] };
             to: { primary: string | null; ids: string[] };
         } | null = null;
 
-        if (regionIdsInput !== undefined && target.role === 'ADMIN') {
+        if (regionIdsInput !== undefined && (target.role === 'ADMIN' || target.role === 'DELIVERY_GUY')) {
             const newPrimary = regionIdsInput[0] ?? null;
 
             if (regionIdsInput.length > 0) {

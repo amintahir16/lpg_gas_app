@@ -14,7 +14,7 @@ import { getServerSession } from 'next-auth/next';
 import type { Session } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 
-export type Role = 'USER' | 'ADMIN' | 'SUPER_ADMIN' | 'VENDOR';
+export type Role = 'USER' | 'ADMIN' | 'SUPER_ADMIN' | 'VENDOR' | 'DELIVERY_GUY';
 
 export type AuthorizedSession = Session & {
   user: {
@@ -54,6 +54,11 @@ export async function requireRoles(allowed: Role[]): Promise<AuthResult> {
 /** Allow ADMIN or SUPER_ADMIN. Most write routes should use this. */
 export function requireAdmin() {
   return requireRoles(['ADMIN', 'SUPER_ADMIN']);
+}
+
+/** Allow ADMIN, SUPER_ADMIN, or DELIVERY_GUY. Use for customer read & report routes. */
+export function requireCustomerAccess() {
+  return requireRoles(['ADMIN', 'SUPER_ADMIN', 'DELIVERY_GUY']);
 }
 
 /** Allow only SUPER_ADMIN. Use for tenant-wide / privileged-management routes. */

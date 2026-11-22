@@ -80,6 +80,10 @@ const customerNavigation: NavigationItem[] = [
   { name: 'Profile', href: '/customer/profile', icon: UserCircleIcon, roles: ['USER'] },
 ];
 
+const deliveryGuyNavigation: NavigationItem[] = [
+  { name: 'Customers', href: '/customers', icon: UsersIcon, roles: ['DELIVERY_GUY'] },
+];
+
 interface DashboardLayoutProps {
   children: React.ReactNode;
 }
@@ -102,6 +106,14 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const isCustomer = userRole === 'USER';
   const isAdmin = userRole === 'ADMIN';
   const isSuperAdmin = userRole === 'SUPER_ADMIN';
+  const isDeliveryGuy = userRole === 'DELIVERY_GUY';
+
+  // Strict route access: Delivery Guy is exclusively restricted to /customers
+  useEffect(() => {
+    if (isDeliveryGuy && !pathname.startsWith('/customers') && !pathname.startsWith('/select-region')) {
+      router.replace('/customers');
+    }
+  }, [isDeliveryGuy, pathname, router]);
 
   // Live inquiry count for staff (super admin & admin)
   useEffect(() => {
@@ -165,6 +177,8 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
     currentNavigation = adminNavigation;
   } else if (isSuperAdmin) {
     currentNavigation = superAdminNavigation;
+  } else if (isDeliveryGuy) {
+    currentNavigation = deliveryGuyNavigation;
   } else {
     currentNavigation = customerNavigation; // fallback
   }

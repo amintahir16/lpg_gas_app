@@ -486,134 +486,85 @@ export async function buildBankLedgerEntries(
     const accAmount = tx.accessoryItems.reduce((sum, item) => sum + Number(item.totalPrice || 0), 0);
     const depositAmount = depositItems.reduce((sum, item) => sum + Number(item.totalPrice || 0), 0);
     const deliveryAmount = Number(tx.deliveryCharges || 0);
+    const salesAmount = gasAmount + accAmount + deliveryAmount;
 
-    const hasInflow = gasAmount > 0 || accAmount > 0 || depositAmount > 0 || deliveryAmount > 0;
-    const hasOutflow = returnAmount > 0;
+    const hasSales = salesAmount > 0;
+    const hasDeposit = depositAmount > 0;
+    const hasReturn = returnAmount > 0;
 
-    // Pure return transaction (e.g. Bill 9): only security refund returned to customer
-    if (hasOutflow && !hasInflow) {
-      const amount = returnAmount || Number(tx.finalAmount || tx.totalAmount || 0);
-      if (!amount) continue;
+    const returnLineItems = returnItems.map((item) => ({
+      name: `Returned: ${formatB2bItemCylinderLabel(item, cylinderTypeMap)}`,
+      quantity: item.quantity,
+      totalPrice: Number(item.totalPrice),
+    }));
 
-      const lineItems = returnItems.map((item) => ({
-        name: `Returned: ${formatB2bItemCylinderLabel(item, cylinderTypeMap)}`,
+    const depositLineItems = depositItems.map((item) => ({
+      name: `Security ${formatB2bItemCylinderLabel(item, cylinderTypeMap)}`,
+      quantity: item.quantity,
+      totalPrice: Number(item.totalPrice),
+    }));
+
+    const salesLineItems = [
+      ...tx.gasItems.map((item) => ({
+        name: formatB2bItemCylinderLabel(item, cylinderTypeMap),
         quantity: item.quantity,
         totalPrice: Number(item.totalPrice),
-      }));
+      })),
+      ...tx.accessoryItems.map((item) => ({
+        name: item.productName,
+        quantity: item.quantity,
+        totalPrice: Number(item.totalPrice),
+      })),
+    ];
 
+    const isMixed = (hasSales && hasDeposit) || (hasReturn && (hasSales || hasDeposit));
+
+    // 1. Sales inflow (gas, accessories, delivery)
+    if (hasSales) {
       entries.push({
-        id: `b2c-${tx.id}`,
-        source: 'B2C_RETURN',
-        sourceLabel: BANK_LEDGER_SOURCE_LABELS.B2C_RETURN || 'B2C Return',
-        direction: 'OUT',
-        amount,
-        ...parts,
-        partyName: tx.customer.name,
-        partyType: 'B2C Customer',
-        recordedBy: userNameById.get(tx.createdBy) || null,
-        regionId: tx.regionId || null,
-        regionName: tx.region?.name || null,
-        details: summarizeLineItems(lineItems),
-        reference: tx.billSno || null,
-        notes: tx.notes,
-        typeDetail: 'Security return refund',
-      });
-      continue;
-    }
-
-    // Pure sale / deposit transaction (no returns): customer payment collected into wallet
-    if (!hasOutflow) {
-      const amount = Number(tx.finalAmount || tx.totalAmount || 0);
-      if (!amount) continue;
-
-      const lineItems = [
-        ...tx.gasItems.map((item) => ({
-          name: formatB2bItemCylinderLabel(item, cylinderTypeMap),
-          quantity: item.quantity,
-          totalPrice: Number(item.totalPrice),
-        })),
-        ...tx.accessoryItems.map((item) => ({
-          name: item.productName,
-          quantity: item.quantity,
-          totalPrice: Number(item.totalPrice),
-        })),
-        ...depositItems.map((item) => ({
-          name: `Security ${formatB2bItemCylinderLabel(item, cylinderTypeMap)}`,
-          quantity: item.quantity,
-          totalPrice: Number(item.totalPrice),
-        })),
-      ];
-
-      entries.push({
-        id: `b2c-${tx.id}`,
+        id: isMixed ? `b2c-${tx.id}-sale` : `b2c-${tx.id}`,
         source: 'B2C_SALE',
         sourceLabel: BANK_LEDGER_SOURCE_LABELS.B2C_SALE,
         direction: 'IN',
-        amount,
+        amount: salesAmount,
         ...parts,
         partyName: tx.customer.name,
         partyType: 'B2C Customer',
         recordedBy: userNameById.get(tx.createdBy) || null,
         regionId: tx.regionId || null,
         regionName: tx.region?.name || null,
-        details: summarizeLineItems(lineItems),
-        reference: tx.billSno || null,
-        notes: tx.notes,
-        typeDetail: 'B2C sale / collection',
-      });
-      continue;
-    }
-
-    // Mixed transaction: has BOTH sales/deposits AND security returns.
-    // Split into IN (collected) and OUT (refunded) entries to reflect actual wallet cash movements.
-    const inAmount = gasAmount + accAmount + depositAmount + deliveryAmount;
-    if (inAmount > 0) {
-      const inLineItems = [
-        ...tx.gasItems.map((item) => ({
-          name: formatB2bItemCylinderLabel(item, cylinderTypeMap),
-          quantity: item.quantity,
-          totalPrice: Number(item.totalPrice),
-        })),
-        ...tx.accessoryItems.map((item) => ({
-          name: item.productName,
-          quantity: item.quantity,
-          totalPrice: Number(item.totalPrice),
-        })),
-        ...depositItems.map((item) => ({
-          name: `Security ${formatB2bItemCylinderLabel(item, cylinderTypeMap)}`,
-          quantity: item.quantity,
-          totalPrice: Number(item.totalPrice),
-        })),
-      ];
-
-      entries.push({
-        id: `b2c-${tx.id}-in`,
-        source: 'B2C_SALE',
-        sourceLabel: BANK_LEDGER_SOURCE_LABELS.B2C_SALE,
-        direction: 'IN',
-        amount: inAmount,
-        ...parts,
-        partyName: tx.customer.name,
-        partyType: 'B2C Customer',
-        recordedBy: userNameById.get(tx.createdBy) || null,
-        regionId: tx.regionId || null,
-        regionName: tx.region?.name || null,
-        details: summarizeLineItems(inLineItems),
+        details: summarizeLineItems(salesLineItems),
         reference: tx.billSno || null,
         notes: tx.notes,
         typeDetail: 'B2C sale / collection',
       });
     }
 
-    if (returnAmount > 0) {
-      const returnLineItems = returnItems.map((item) => ({
-        name: `Returned: ${formatB2bItemCylinderLabel(item, cylinderTypeMap)}`,
-        quantity: item.quantity,
-        totalPrice: Number(item.totalPrice),
-      }));
-
+    // 2. Security deposit inflow
+    if (hasDeposit) {
       entries.push({
-        id: `b2c-${tx.id}-out`,
+        id: isMixed ? `b2c-${tx.id}-deposit` : `b2c-${tx.id}`,
+        source: 'B2C_DEPOSIT',
+        sourceLabel: BANK_LEDGER_SOURCE_LABELS.B2C_DEPOSIT,
+        direction: 'IN',
+        amount: depositAmount,
+        ...parts,
+        partyName: tx.customer.name,
+        partyType: 'B2C Customer',
+        recordedBy: userNameById.get(tx.createdBy) || null,
+        regionId: tx.regionId || null,
+        regionName: tx.region?.name || null,
+        details: summarizeLineItems(depositLineItems),
+        reference: tx.billSno || null,
+        notes: tx.notes,
+        typeDetail: 'B2C security deposit',
+      });
+    }
+
+    // 3. Security return refund outflow
+    if (hasReturn) {
+      entries.push({
+        id: isMixed ? `b2c-${tx.id}-out` : `b2c-${tx.id}`,
         source: 'B2C_RETURN',
         sourceLabel: BANK_LEDGER_SOURCE_LABELS.B2C_RETURN || 'B2C Return',
         direction: 'OUT',
@@ -629,6 +580,30 @@ export async function buildBankLedgerEntries(
         notes: tx.notes,
         typeDetail: 'Security return refund',
       });
+    }
+
+    // Fallback for edge cases with no explicit items but finalAmount > 0
+    if (!hasSales && !hasDeposit && !hasReturn) {
+      const fallbackAmount = Number(tx.finalAmount || tx.totalAmount || 0);
+      if (fallbackAmount > 0) {
+        entries.push({
+          id: `b2c-${tx.id}`,
+          source: 'B2C_SALE',
+          sourceLabel: BANK_LEDGER_SOURCE_LABELS.B2C_SALE,
+          direction: 'IN',
+          amount: fallbackAmount,
+          ...parts,
+          partyName: tx.customer.name,
+          partyType: 'B2C Customer',
+          recordedBy: userNameById.get(tx.createdBy) || null,
+          regionId: tx.regionId || null,
+          regionName: tx.region?.name || null,
+          details: 'B2C transaction',
+          reference: tx.billSno || null,
+          notes: tx.notes,
+          typeDetail: 'B2C sale / collection',
+        });
+      }
     }
   }
 

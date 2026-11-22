@@ -32,7 +32,8 @@ function SelectRegionInner() {
   const { data: session, status } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = searchParams.get('callbackUrl') || '/dashboard';
+  const defaultTarget = session?.user?.role === 'DELIVERY_GUY' ? '/customers' : '/dashboard';
+  const callbackUrl = searchParams.get('callbackUrl') || defaultTarget;
 
   const [regions, setRegions] = useState<RegionOption[]>([]);
   const [assignedRegionId, setAssignedRegionId] = useState<string | null>(null);

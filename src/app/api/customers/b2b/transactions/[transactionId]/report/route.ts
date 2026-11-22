@@ -646,7 +646,7 @@ export async function GET(
   try {
     const session = await getServerSession(authOptions);
 
-    if (!session?.user || (session.user.role !== 'ADMIN' && session.user.role !== 'SUPER_ADMIN')) {
+    if (!session?.user || (session.user.role !== 'ADMIN' && session.user.role !== 'SUPER_ADMIN' && session.user.role !== 'DELIVERY_GUY')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
