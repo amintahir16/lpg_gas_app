@@ -147,11 +147,14 @@ export async function getDailyB2BCustomerActivityAndReturns(
         if (tx.paidAmount !== null && tx.paidAmount !== undefined) {
           const paid = Number(tx.paidAmount);
           impact = total - paid;
-          if (paid > total) {
+          if (paid > 0 && (paid >= total - 0.01 || tx.paymentStatus === 'FULLY_PAID')) {
             customersWithRecentBalanceReduction.add(tx.customerId);
           }
         } else if (tx.paymentStatus === 'FULLY_PAID') {
           impact = 0;
+          if (total > 0) {
+            customersWithRecentBalanceReduction.add(tx.customerId);
+          }
         } else if (tx.unpaidAmount !== null && tx.unpaidAmount !== undefined) {
           impact = Number(tx.unpaidAmount);
         } else {
@@ -212,9 +215,10 @@ export async function getDailyB2BCustomerActivityAndReturns(
  * 2. If customer was registered within the last 7 days, they cannot have 7d+ debt -> false.
  * 3. If customer owed 0 or was in credit 7 days ago (i.e. their current debt was incurred
  *    within the last 7 days), it is NOT yet 7+ days old -> false.
- * 4. If customer owed balance 7 days ago, but that owed balance was reduced during the 7-day
- *    window (e.g. via payment, buyback, credit adjustment, or net balance reduction) -> false.
- * 5. If customer had an owed balance 7 days ago and it was NOT reduced in that week -> true.
+ * 4. If customer owed balance 7 days ago, and that owed balance was reduced during the 7-day
+ *    window (e.g. via payment, buyback, credit adjustment, or net balance reduction), OR they paid
+ *    for a full sale in the last 7 days -> false.
+ * 5. If customer had an owed balance 7 days ago with no reduction and no full-paid sale -> true.
  */
 export function hasStagnantUnpaidBalance(
   customerId: string,

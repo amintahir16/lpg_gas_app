@@ -373,7 +373,7 @@ export async function POST(request: NextRequest) {
         recordB2BCustomerActivity(customerId, regionId);
         const saleImpact = totalNum - paidNum;
         recordB2BCustomerBalanceImpact(customerId, saleImpact, regionId);
-        if (transactionType === 'SALE' && body.paidAmount && Number(body.paidAmount) > Number(totalAmount)) {
+        if (transactionType === 'SALE' && paidNum > 0 && paidNum >= totalNum - 0.01) {
           recordB2BCustomerBalanceReduction(customerId, regionId);
         }
         const deliveredCylinders =
