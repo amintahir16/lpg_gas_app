@@ -5,6 +5,7 @@ import { requireAdmin } from '@/lib/apiAuth';
 import { resolveFinancialPeriod } from '@/lib/financial-period';
 import { DEFAULT_WALLETS, buildPaymentMethodTotals, type BankWalletOption } from '@/lib/payment-methods';
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
+import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { billDiscountAmount, discountOnce } from '@/lib/b2b-bill-discount';
 import {
@@ -79,6 +80,9 @@ export async function GET(request: NextRequest) {
                         cylinderType: true,
                         quantity: true,
                         costPrice: true,
+                        returnedCondition: true,
+                        remainingKg: true,
+                        buybackRate: true,
                         transaction: {
                             select: {
                                 id: true,
@@ -127,6 +131,7 @@ export async function GET(request: NextRequest) {
         const revenueDiscountSeen = new Set<string>();
         const b2bSalesRevenue = b2bItems.reduce((sum, item) => {
             if (isOpeningDuesSaleItem(item.transaction, item)) return sum;
+            if (isB2bReturnOrBuybackLine(item)) return sum;
             const discount = discountOnce(
                 revenueDiscountSeen,
                 item.transaction.id,
@@ -166,6 +171,7 @@ export async function GET(request: NextRequest) {
         const profitDiscountSeen = new Set<string>();
         b2bItems.forEach((item) => {
             if (isOpeningDuesSaleItem(item.transaction, item)) return;
+            if (isB2bReturnOrBuybackLine(item)) return;
             b2bGrossProfit -= discountOnce(
                 profitDiscountSeen,
                 item.transaction.id,

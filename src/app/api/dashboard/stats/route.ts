@@ -28,6 +28,7 @@ import {
   b2cSalesActivityWhere,
   b2cSalesAmount,
   describeB2bSaleActivity,
+  isB2bReturnOrBuybackLine,
   type DashboardSalesActivityRow,
 } from '@/lib/dashboard-sales-activities';
 import { getProductsSoldData } from '@/lib/products-sold';
@@ -149,6 +150,9 @@ export async function GET(request: NextRequest) {
           totalPrice: true,
           costPrice: true,
           cylinderType: true,
+          returnedCondition: true,
+          remainingKg: true,
+          buybackRate: true,
         },
       },
     } as const;
@@ -264,6 +268,9 @@ export async function GET(request: NextRequest) {
         totalPrice: string | number | { toString(): string } | null;
         costPrice: string | number | { toString(): string } | null;
         cylinderType: string | null;
+        returnedCondition?: string | null;
+        remainingKg?: string | number | { toString(): string } | null;
+        buybackRate?: string | number | { toString(): string } | null;
       }>;
     };
 
@@ -327,6 +334,7 @@ export async function GET(request: NextRequest) {
 
       (tx.items || []).forEach((item) => {
         if (isOpeningDuesSaleItem(tx, item as any)) return;
+        if (isB2bReturnOrBuybackLine(item)) return;
 
         const qty = Number(item.quantity);
         const sellPrice = Number(item.pricePerItem);

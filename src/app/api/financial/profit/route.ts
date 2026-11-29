@@ -9,6 +9,7 @@ import {
     resolveFinancialPeriod,
 } from '@/lib/financial-period';
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
+import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { discountOnce } from '@/lib/b2b-bill-discount';
 import {
@@ -107,6 +108,9 @@ export async function GET(request: NextRequest) {
                     pricePerItem: true,
                     totalPrice: true,
                     costPrice: true,
+                    returnedCondition: true,
+                    remainingKg: true,
+                    buybackRate: true,
                     transaction: {
                         select: {
                             id: true,
@@ -223,6 +227,7 @@ export async function GET(request: NextRequest) {
         const profitDiscountSeen = new Set<string>();
         b2bItems.forEach((item) => {
             if (isOpeningDuesSaleItem(item.transaction, item)) return;
+            if (isB2bReturnOrBuybackLine(item)) return;
             const billDiscount = discountOnce(
                 profitDiscountSeen,
                 item.transaction.id,
@@ -305,7 +310,7 @@ export async function GET(request: NextRequest) {
                 name: `${typeLabel} — security return (25% retained)`,
                 type: 'Cylinder',
                 quantity: g.qty,
-                revenue: 0,
+                revenue: g.retention,
                 cost: 0,
                 profit: g.retention,
             });
@@ -347,6 +352,7 @@ export async function GET(request: NextRequest) {
         const chartDiscountSeen = new Set<string>();
         for (const item of chartB2bItems) {
             if (isOpeningDuesSaleItem(item.transaction, item)) continue;
+            if (isB2bReturnOrBuybackLine(item)) continue;
             const idx = findChartBucketIndex(chartBuckets, item.transaction.date);
             if (idx < 0) continue;
             const billDiscount = discountOnce(

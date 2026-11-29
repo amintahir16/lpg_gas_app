@@ -4,6 +4,7 @@ import { adoptLegacyB2bCustomerIfNeeded, getActiveRegionId, regionScopedWhere } 
 import { requireCustomerAccess, clampLimit } from '@/lib/apiAuth';
 import { parseCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { isOpeningDuesSaleItem, isOpeningDuesTransaction } from '@/lib/b2b-opening-entries';
+import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { discountOnce } from '@/lib/b2b-bill-discount';
 import { isBalanceDiscountTransaction, balanceDiscountProfitDeduction } from '@/lib/b2b-balance-discount';
@@ -212,6 +213,9 @@ export async function GET(
         costPrice: true,
         cylinderType: true,
         cylinderVariantKey: true,
+        returnedCondition: true,
+        remainingKg: true,
+        buybackRate: true,
         transaction: {
           select: {
             id: true,
@@ -228,6 +232,7 @@ export async function GET(
     const profitDiscountSeen = new Set<string>();
     saleItems.forEach((item) => {
       if (isOpeningDuesSaleItem(item.transaction, item)) return;
+      if (isB2bReturnOrBuybackLine(item)) return;
       totalProfit -= discountOnce(
         profitDiscountSeen,
         item.transaction.id,

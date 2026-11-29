@@ -8,6 +8,7 @@ import { getActiveRegionId, regionScopedWhere, withRegionScope } from '@/lib/reg
 import { requireAdmin, requireCustomerAccess, clampLimit } from '@/lib/apiAuth';
 import { buildCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { isOpeningDuesSaleItem, isOpeningDuesTransaction } from '@/lib/b2b-opening-entries';
+import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 import { b2bBalanceDiscountWhere, sumBalanceDiscountProfitDeduction } from '@/lib/b2b-balance-discount';
@@ -224,6 +225,9 @@ export async function GET(request: NextRequest) {
             pricePerItem: true, // Selling Price
             totalPrice: true,
             costPrice: true,
+            returnedCondition: true,
+            remainingKg: true,
+            buybackRate: true,
             // We need to know if it's an accessory or gas item. 
             // CylinderType exists = Gas, else Accessory
           }
@@ -262,6 +266,7 @@ export async function GET(request: NextRequest) {
 
       tx.items.forEach(item => {
         if (isOpeningDuesSaleItem(tx, item)) return;
+        if (isB2bReturnOrBuybackLine(item)) return;
 
         const itemQty = Number(item.quantity);
 
