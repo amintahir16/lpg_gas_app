@@ -72,6 +72,7 @@ export default function ProfitPage() {
     const totalQty = items.reduce((s, i) => s + i.quantity, 0);
     const cylinders = items.filter(i => i.type === 'Cylinder');
     const accessories = items.filter(i => i.type === 'Accessory');
+    const discounts = items.filter(i => i.type === 'Discount');
     const displayLabel = periodLabel || resolvedLabel;
 
     return (
@@ -176,6 +177,23 @@ export default function ProfitPage() {
                                                     <TableCell className="text-right font-medium text-gray-700">{formatCurrency(item.revenue)}</TableCell>
                                                     <TableCell className="text-right font-medium text-rose-600">{formatCurrency(item.cost)}</TableCell>
                                                     <TableCell className="text-right font-bold text-purple-700">{formatCurrency(item.profit)}</TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </>
+                                    )}
+                                    {discounts.length > 0 && (
+                                        <>
+                                            <TableRow className="bg-amber-50/50 hover:bg-amber-50/50">
+                                                <TableCell colSpan={6} className="font-bold text-amber-800 text-xs uppercase tracking-wider py-2">Sales allowances</TableCell>
+                                            </TableRow>
+                                            {discounts.map((item, idx) => (
+                                                <TableRow key={`disc-${idx}`}>
+                                                    <TableCell className="font-medium text-gray-900">{item.name}</TableCell>
+                                                    <TableCell><Badge variant="outline" className="text-amber-700 border-amber-200 bg-amber-50">Discount</Badge></TableCell>
+                                                    <TableCell className="text-right font-semibold">—</TableCell>
+                                                    <TableCell className="text-right font-medium text-amber-800">{formatCurrency(item.revenue)}</TableCell>
+                                                    <TableCell className="text-right font-medium text-gray-400">{formatCurrency(item.cost)}</TableCell>
+                                                    <TableCell className="text-right font-bold text-amber-800">{formatCurrency(item.profit)}</TableCell>
                                                 </TableRow>
                                             ))}
                                         </>

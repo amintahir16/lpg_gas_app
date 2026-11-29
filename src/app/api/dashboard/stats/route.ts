@@ -19,6 +19,11 @@ import { resolveFinancialPeriod, type FinancialPeriodMode } from '@/lib/financia
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 import {
+  b2bBalanceDiscountWhere,
+  balanceDiscountProfitDeduction,
+  sumBalanceDiscountRupees,
+} from '@/lib/b2b-balance-discount';
+import {
   allocateB2bPaymentsOntoSales,
   b2cSalesActivityWhere,
   b2cSalesAmount,
@@ -206,6 +211,18 @@ export async function GET(request: NextRequest) {
         }),
       ]);
 
+    const discountWindowStart =
+      chartStartDate.getTime() < startDate.getTime() ? chartStartDate : startDate;
+    const discountWindowEnd =
+      chartEndDate.getTime() > endDate.getTime() ? chartEndDate : endDate;
+    const balanceDiscountRows = await prisma.b2BTransaction.findMany({
+      where: b2bBalanceDiscountWhere({
+        date: { gte: discountWindowStart, lte: discountWindowEnd },
+        ...txRegionScope,
+      }),
+      select: { date: true, totalAmount: true },
+    });
+
     const totalCustomers = totalB2b + totalB2c;
 
     const statusCount = (status: string) =>
@@ -349,6 +366,15 @@ export async function GET(request: NextRequest) {
       rangeRevenue -= billDiscount;
       rangeProfit -= billDiscount;
     });
+
+    const kpiAllowance = sumBalanceDiscountRupees(
+      balanceDiscountRows.filter((t) => {
+        const ms = new Date(t.date).getTime();
+        return ms >= kpiStartMs && ms <= kpiEndMs;
+      }),
+    );
+    rangeRevenue -= kpiAllowance;
+    rangeProfit -= balanceDiscountProfitDeduction(kpiAllowance);
 
     // 3.5. Expenses and Vendor Balance (within date range)
     // RENT expenses use expenseDate=15th of month which can be in the future,
@@ -523,7 +549,10 @@ export async function GET(request: NextRequest) {
         const b2bV = b2bTransChart
           .filter(t => format(new Date(t.date), 'yyyy-MM-dd') === dayKey)
           .reduce((s, t) => s + Number(t.totalAmount || 0), 0);
-        return { name: dateStr, b2b: b2bV, b2c: b2cV };
+        const b2bDiscount = sumBalanceDiscountRupees(
+          balanceDiscountRows.filter((t) => format(new Date(t.date), 'yyyy-MM-dd') === dayKey),
+        );
+        return { name: dateStr, b2b: b2bV - b2bDiscount, b2c: b2cV };
       });
       
       expensesChartData = days.map(day => {
@@ -555,7 +584,10 @@ export async function GET(request: NextRequest) {
             return s + amount;
           }, 0);
         const b2bV = b2bTransChart.filter(t => format(new Date(t.date), 'MMM yyyy') === monthStr).reduce((s, t) => s + Number(t.totalAmount || 0), 0);
-        return { name: monthStr, b2b: b2bV, b2c: b2cV };
+        const b2bDiscount = sumBalanceDiscountRupees(
+          balanceDiscountRows.filter((t) => format(new Date(t.date), 'MMM yyyy') === monthStr),
+        );
+        return { name: monthStr, b2b: b2bV - b2bDiscount, b2c: b2cV };
       });
 
       expensesChartData = months.map(m => {

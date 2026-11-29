@@ -6,6 +6,7 @@ import { parseCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { isOpeningDuesSaleItem, isOpeningDuesTransaction } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { discountOnce } from '@/lib/b2b-bill-discount';
+import { isBalanceDiscountTransaction, balanceDiscountProfitDeduction } from '@/lib/b2b-balance-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 import { compareTransactionsNewestFirst } from '@/lib/transaction-display-sort';
 
@@ -269,6 +270,12 @@ export async function GET(
           totalProfit += (sellingPrice - costPrice) * parseFloat(item.quantity.toString());
         }
       }
+    });
+
+    leanTransactions.forEach((transaction) => {
+      if (transaction.voided) return;
+      if (!isBalanceDiscountTransaction(transaction)) return;
+      totalProfit -= balanceDiscountProfitDeduction(transaction.totalAmount);
     });
 
     const netBalance = -customer.ledgerBalance.toNumber();

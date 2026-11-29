@@ -11,6 +11,12 @@ import {
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { discountOnce } from '@/lib/b2b-bill-discount';
+import {
+    b2bBalanceDiscountLineItem,
+    b2bBalanceDiscountWhere,
+    balanceDiscountProfitDeduction,
+    sumBalanceDiscountRupees,
+} from '@/lib/b2b-balance-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 
 export async function GET(request: NextRequest) {
@@ -49,7 +55,7 @@ export async function GET(request: NextRequest) {
         const fetchStartDate = period === 'all' ? startDate : chartRange.startDate;
         const fetchEndDate = period === 'all' ? new Date() : chartRange.endDate;
 
-        const [chartB2cGas, chartB2cAcc, chartB2bItems, chartRetentions] = await Promise.all([
+        const [chartB2cGas, chartB2cAcc, chartB2bItems, chartRetentions, chartBalanceDiscounts] = await Promise.all([
             prisma.b2CTransactionGasItem.findMany({
                 where: {
                     transaction: {
@@ -130,6 +136,13 @@ export async function GET(request: NextRequest) {
                     returnDate: true,
                 },
             }),
+            prisma.b2BTransaction.findMany({
+                where: b2bBalanceDiscountWhere({
+                    date: { gte: fetchStartDate, lte: fetchEndDate },
+                    ...txRegionScope,
+                }),
+                select: { date: true, totalAmount: true },
+            }),
         ]);
 
         const inPeriod = (d: Date | string) => {
@@ -142,6 +155,10 @@ export async function GET(request: NextRequest) {
         const b2bItems = chartB2bItems.filter((i) => inPeriod(i.transaction.date));
         const periodRetentions = chartRetentions.filter(
             (h) => h.returnDate && inPeriod(h.returnDate)
+        );
+        const periodBalanceDiscounts = chartBalanceDiscounts.filter((t) => inPeriod(t.date));
+        const allowanceItem = b2bBalanceDiscountLineItem(
+            sumBalanceDiscountRupees(periodBalanceDiscounts),
         );
 
         // Same margin maps as before (built from period customers only).
@@ -367,9 +384,13 @@ export async function GET(request: NextRequest) {
             const idx = findChartBucketIndex(chartBuckets, holding.returnDate);
             if (idx >= 0) chartData[idx].profit += Number(holding.returnDeduction || 0);
         }
+        for (const discount of chartBalanceDiscounts) {
+            const idx = findChartBucketIndex(chartBuckets, discount.date);
+            if (idx >= 0) chartData[idx].profit -= balanceDiscountProfitDeduction(discount.totalAmount);
+        }
 
         return NextResponse.json({
-            items: [...cylinders, ...accessories],
+            items: [...cylinders, ...accessories, ...(allowanceItem ? [allowanceItem] : [])],
             chartData,
             period,
             date,

@@ -10,6 +10,7 @@ import { buildCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { isOpeningDuesSaleItem, isOpeningDuesTransaction } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { billDiscountAmount } from '@/lib/b2b-bill-discount';
+import { b2bBalanceDiscountWhere, sumBalanceDiscountProfitDeduction } from '@/lib/b2b-balance-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 import {
   getDailyB2BCustomerActivityAndReturns,
@@ -305,6 +306,14 @@ export async function GET(request: NextRequest) {
       totalProfit -= billDiscountAmount(tx.discountAmount);
     });
 
+    const discountTransactions = await prisma.b2BTransaction.findMany({
+      where: b2bBalanceDiscountWhere({
+        customerId: { in: allCustomerIds },
+        ...regionScopedWhere(regionId),
+      }),
+      select: { totalAmount: true },
+    });
+    totalProfit -= sumBalanceDiscountProfitDeduction(discountTransactions);
 
     // One holdings scan for sort (if needed), page rows, and summary cards
     const allHoldingsData =

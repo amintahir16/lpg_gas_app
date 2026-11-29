@@ -17,6 +17,11 @@ import { calculateGasUnitCostFromPlant } from '@/lib/gas-profit';
 import { parseCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { formatB2bItemCylinderLabel } from '@/lib/b2b-transaction-item-variant';
 import { OPENING_BALANCE_NOTE, OPENING_DUES_NOTE, OPENING_DUES_REF } from '@/lib/b2b-opening-entries';
+import {
+  BALANCE_DISCOUNT_REF,
+  balanceDiscountNotes,
+  isBalanceDiscountTransaction,
+} from '@/lib/b2b-balance-discount';
 import { billDiscountAmount, displayedSaleDebit } from '@/lib/b2b-bill-discount';
 import { combineLocalDateAndTime, nowLocalTime, todayLocalDate } from '@/lib/financial-period';
 import {
@@ -35,6 +40,7 @@ import {
   FunnelIcon,
   XMarkIcon,
   PlusIcon,
+  TagIcon,
   ShareIcon,
   LockClosedIcon,
   TrashIcon,
@@ -273,6 +279,13 @@ export default function B2BCustomerDetailPage() {
   const [openingBalanceDate, setOpeningBalanceDate] = useState(todayLocalDate);
   const [openingBalanceTime, setOpeningBalanceTime] = useState(() => new Date().toTimeString().slice(0, 5));
   const [submittingOpeningBalance, setSubmittingOpeningBalance] = useState(false);
+
+  const [showBalanceDiscountModal, setShowBalanceDiscountModal] = useState(false);
+  const [balanceDiscountAmount, setBalanceDiscountAmount] = useState('');
+  const [balanceDiscountReason, setBalanceDiscountReason] = useState('');
+  const [balanceDiscountDate, setBalanceDiscountDate] = useState(todayLocalDate);
+  const [balanceDiscountTime, setBalanceDiscountTime] = useState(() => new Date().toTimeString().slice(0, 5));
+  const [submittingBalanceDiscount, setSubmittingBalanceDiscount] = useState(false);
 
   const [showOpeningDuesModal, setShowOpeningDuesModal] = useState(false);
   const [openingDuesRows, setOpeningDuesRows] = useState<Array<{ variantKey: string; quantity: number }>>([
@@ -1570,6 +1583,8 @@ export default function B2BCustomerDetailPage() {
   const isDeliveryGuy = session?.user?.role === 'DELIVERY_GUY';
   const showAddBalanceButton = !loading && !!customer && isAuthorizedAdmin;
   const showAddDuesButton = !loading && !!customer && isAuthorizedAdmin;
+  const showBalanceDiscountButton =
+    !loading && !!customer && isAuthorizedAdmin && getCustomerOutstandingOwed() > 0;
 
   const refreshAfterOpeningEntry = async () => {
     await fetchCustomerLedger();
@@ -1639,6 +1654,66 @@ export default function B2BCustomerDetailPage() {
       setError(err instanceof Error ? err.message : 'Failed to add opening balance');
     } finally {
       setSubmittingOpeningBalance(false);
+    }
+  };
+
+  const handleBalanceDiscountSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const outstanding = getCustomerOutstandingOwed();
+    const amount = Math.round(parseFloat(balanceDiscountAmount));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError('Please enter a discount amount of at least Rs 1.');
+      return;
+    }
+    if (outstanding <= 0) {
+      setError('Discount can only be given when the customer owes a balance.');
+      return;
+    }
+    if (amount > outstanding) {
+      setError(`Discount cannot be more than the outstanding balance of ${formatCurrency(outstanding)}.`);
+      return;
+    }
+    if (!balanceDiscountDate) {
+      setError('Please select a date for the discount.');
+      return;
+    }
+
+    setSubmittingBalanceDiscount(true);
+    setError(null);
+    try {
+      const payload = {
+        transactionType: 'ADJUSTMENT',
+        customerId,
+        date: balanceDiscountDate,
+        time: combineLocalDateAndTime(balanceDiscountDate, balanceDiscountTime).toISOString(),
+        totalAmount: amount,
+        notes: balanceDiscountNotes(balanceDiscountReason),
+        paymentReference: BALANCE_DISCOUNT_REF,
+        gasItems: [],
+        accessoryItems: [],
+      };
+
+      const response = await fetch('/api/customers/b2b/transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || errorData.details || 'Failed to record balance discount');
+      }
+
+      setShowBalanceDiscountModal(false);
+      setBalanceDiscountAmount('');
+      setBalanceDiscountReason('');
+      setBalanceDiscountDate(todayLocalDate());
+      setBalanceDiscountTime(new Date().toTimeString().slice(0, 5));
+      await refreshAfterOpeningEntry();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to record balance discount');
+    } finally {
+      setSubmittingBalanceDiscount(false);
     }
   };
 
@@ -2032,24 +2107,47 @@ export default function B2BCustomerDetailPage() {
                   })()}
                 </>
               )}
-              {showAddBalanceButton && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setError(null);
-                    setOpeningBalanceAmount('');
-                    setOpeningBalanceDirection('OWES');
-                    setOpeningBalanceDate(todayLocalDate());
-                    setOpeningBalanceTime(new Date().toTimeString().slice(0, 5));
-                    setShowOpeningBalanceModal(true);
-                  }}
-                  className="mt-2 h-7 text-[11px] px-3 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                >
-                  <PlusIcon className="w-3.5 h-3.5 mr-1" />
-                  Add Balance
-                </Button>
+              {(showAddBalanceButton || showBalanceDiscountButton) && (
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                  {showAddBalanceButton && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setError(null);
+                        setOpeningBalanceAmount('');
+                        setOpeningBalanceDirection('OWES');
+                        setOpeningBalanceDate(todayLocalDate());
+                        setOpeningBalanceTime(new Date().toTimeString().slice(0, 5));
+                        setShowOpeningBalanceModal(true);
+                      }}
+                      className="h-7 text-[11px] px-3 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                    >
+                      <PlusIcon className="w-3.5 h-3.5 mr-1" />
+                      Add Balance
+                    </Button>
+                  )}
+                  {showBalanceDiscountButton && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setError(null);
+                        setBalanceDiscountAmount('');
+                        setBalanceDiscountReason('');
+                        setBalanceDiscountDate(todayLocalDate());
+                        setBalanceDiscountTime(new Date().toTimeString().slice(0, 5));
+                        setShowBalanceDiscountModal(true);
+                      }}
+                      className="h-7 text-[11px] px-3 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                    >
+                      <TagIcon className="w-3.5 h-3.5 mr-1" />
+                      Give Discount
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -2381,6 +2479,115 @@ export default function B2BCustomerDetailPage() {
                   disabled={submittingOpeningBalance}
                 >
                   {submittingOpeningBalance ? 'Saving...' : 'Save Opening Balance'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Balance discount on outstanding AR */}
+      {showBalanceDiscountModal && (
+        <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50">
+          <div className="relative top-16 mx-auto p-0 border-0 w-11/12 max-w-md shadow-2xl rounded-xl bg-white overflow-hidden">
+            <div className="bg-white px-6 py-4 border-b flex items-center justify-between">
+              <div>
+                <h3 className="text-xl font-bold text-gray-900">Give Balance Discount</h3>
+                <p className="text-sm text-gray-500">Reduce what this customer owes. Recorded in the ledger and can be undone.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBalanceDiscountModal(false)}
+                className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <XMarkIcon className="w-6 h-6" />
+              </button>
+            </div>
+
+            <form onSubmit={handleBalanceDiscountSubmit} className="p-6 space-y-4">
+              {error && (
+                <div className="p-3 bg-red-50 border-l-4 border-red-500 rounded-lg">
+                  <p className="text-sm font-medium text-red-800">{error}</p>
+                </div>
+              )}
+
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900">
+                Outstanding owed:{' '}
+                <span className="font-semibold">{formatCurrency(getCustomerOutstandingOwed())}</span>
+                . This does not change original sale bills, cash received, or sale profit.
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1.5">Date</label>
+                  <Input
+                    type="date"
+                    value={balanceDiscountDate}
+                    onChange={(e) => setBalanceDiscountDate(e.target.value)}
+                    required
+                    className="bg-white h-9 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1.5">Time</label>
+                  <Input
+                    type="time"
+                    value={balanceDiscountTime}
+                    onChange={(e) => setBalanceDiscountTime(e.target.value)}
+                    required
+                    className="bg-white h-9 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1.5">Discount amount (Rs)</label>
+                <Input
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputMode="numeric"
+                  value={balanceDiscountAmount}
+                  onChange={(e) => setBalanceDiscountAmount(e.target.value)}
+                  placeholder="Enter discount amount"
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={() => setBalanceDiscountAmount(String(getCustomerOutstandingOwed()))}
+                  className="mt-1.5 text-[11px] font-medium text-emerald-700 hover:text-emerald-800"
+                >
+                  Use full outstanding ({formatCurrency(getCustomerOutstandingOwed())})
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1.5">Reason (optional)</label>
+                <Input
+                  type="text"
+                  value={balanceDiscountReason}
+                  onChange={(e) => setBalanceDiscountReason(e.target.value)}
+                  placeholder="e.g. Goodwill, settlement, old balance"
+                  className="h-9 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2 border-t border-gray-200">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowBalanceDiscountModal(false)}
+                  className="px-6 h-9 text-sm"
+                  disabled={submittingBalanceDiscount}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="px-6 bg-emerald-600 hover:bg-emerald-700 h-9 text-sm"
+                  disabled={submittingBalanceDiscount}
+                >
+                  {submittingBalanceDiscount ? 'Saving...' : 'Save Discount'}
                 </Button>
               </div>
             </form>
@@ -3647,6 +3854,9 @@ export default function B2BCustomerDetailPage() {
                             {transaction.transactionType === 'PAYMENT' && (
                               <Badge variant="info">PAYMENT</Badge>
                             )}
+                            {isBalanceDiscountTransaction(transaction) && (
+                              <Badge variant="success">DISCOUNT</Badge>
+                            )}
                             {/* Show BUYBACK badge if there are buyback items */}
                             {(transaction.transactionType === 'BUYBACK' || hasBuyback) && hasBuyback && (
                               <Badge variant="warning">BUYBACK</Badge>
@@ -3656,7 +3866,7 @@ export default function B2BCustomerDetailPage() {
                               <Badge variant="default">RETURN</Badge>
                             )}
                             {/* Fallback for other transaction types */}
-                            {!hasSales && !hasBuyback && !hasEmptyReturns && transaction.transactionType !== 'PAYMENT' && (
+                            {!hasSales && !hasBuyback && !hasEmptyReturns && transaction.transactionType !== 'PAYMENT' && !isBalanceDiscountTransaction(transaction) && (
                               <Badge variant="secondary">{transaction.transactionType}</Badge>
                             )}
                             {transaction.voided && <Badge variant="destructive">VOIDED</Badge>}
@@ -3767,6 +3977,10 @@ export default function B2BCustomerDetailPage() {
                             {/* PAYMENT-ONLY transactions */}
                             {transaction.transactionType === 'PAYMENT' && transaction.items.length === 0 && (
                               <span className="text-xs text-gray-500 italic">Payment received</span>
+                            )}
+
+                            {isBalanceDiscountTransaction(transaction) && (
+                              <span className="text-xs text-emerald-700 italic font-medium">Balance discount</span>
                             )}
 
                             {/* Opening balance entry */}
@@ -4207,13 +4421,16 @@ export default function B2BCustomerDetailPage() {
                               {selectedTransaction.transactionType === 'PAYMENT' && (
                                 <Badge variant="info">PAYMENT</Badge>
                               )}
+                              {isBalanceDiscountTransaction(selectedTransaction) && (
+                                <Badge variant="success">DISCOUNT</Badge>
+                              )}
                               {(selectedTransaction.transactionType === 'BUYBACK' || hasBuyback) && hasBuyback && (
                                 <Badge variant="warning">BUYBACK</Badge>
                               )}
                               {(selectedTransaction.transactionType === 'RETURN_EMPTY' || hasEmptyReturns) && hasEmptyReturns && (
                                 <Badge variant="default">RETURN</Badge>
                               )}
-                              {!hasSales && !hasBuyback && !hasEmptyReturns && selectedTransaction.transactionType !== 'PAYMENT' && (
+                              {!hasSales && !hasBuyback && !hasEmptyReturns && selectedTransaction.transactionType !== 'PAYMENT' && !isBalanceDiscountTransaction(selectedTransaction) && (
                                 <Badge variant="secondary">{selectedTransaction.transactionType}</Badge>
                               )}
                               {selectedTransaction.voided && <Badge variant="destructive">VOIDED</Badge>}
@@ -4300,7 +4517,7 @@ export default function B2BCustomerDetailPage() {
                       )}
                       {(() => {
                         const ref = (selectedTransaction.paymentReference || '').trim();
-                        if (!ref || ref === OPENING_DUES_REF) return null;
+                        if (!ref || ref === OPENING_DUES_REF || ref === BALANCE_DISCOUNT_REF) return null;
                         return (
                           <div>
                             <p className="text-sm text-gray-600">Reference</p>

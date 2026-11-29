@@ -14,6 +14,10 @@ import {
 } from '@/lib/superAdminNotifier';
 import { adoptLegacyB2bCustomerIfNeeded, getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { billDiscountAmount } from '@/lib/b2b-bill-discount';
+import {
+  isBalanceDiscountTransaction,
+  outstandingOwedRupees,
+} from '@/lib/b2b-balance-discount';
 import { getB2bCustomerCylinderDueAggregatesFromPhysicalStock } from '@/lib/b2b-customer-cylinder-dues-from-stock';
 import {
   b2bAssignHeldCylinderData,
@@ -187,6 +191,42 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const isBalanceDiscount =
+      transactionType === 'ADJUSTMENT' &&
+      isBalanceDiscountTransaction({ notes, paymentReference, transactionType });
+    let postedAmount = amountCheck;
+    if (isBalanceDiscount) {
+      postedAmount = Math.round(amountCheck);
+      if (!Number.isFinite(postedAmount) || postedAmount <= 0) {
+        return NextResponse.json(
+          { error: 'Discount amount must be a whole rupee greater than zero.' },
+          { status: 400 }
+        );
+      }
+      const customerForDiscount = await prisma.customer.findFirst({
+        where: { id: customerId, type: 'B2B', ...regionScopedWhere(regionId) },
+        select: { ledgerBalance: true },
+      });
+      if (!customerForDiscount) {
+        return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
+      }
+      const outstanding = outstandingOwedRupees(customerForDiscount.ledgerBalance);
+      if (outstanding <= 0) {
+        return NextResponse.json(
+          { error: 'Discount can only be given when the customer owes a balance.' },
+          { status: 400 }
+        );
+      }
+      if (postedAmount > outstanding) {
+        return NextResponse.json(
+          {
+            error: `Discount cannot be more than the outstanding balance of Rs ${outstanding.toLocaleString('en-PK')}.`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     // Start a transaction to ensure data consistency
     const result = await prisma.$transaction(async (tx) => {
       // Generate per-customer bill sequence number (1, 2, 3... for each customer)
@@ -224,7 +264,7 @@ export async function POST(request: NextRequest) {
           customerId,
           date: transactionDate,
           time: transactionTime,
-          totalAmount: parseFloat(totalAmount),
+          totalAmount: isBalanceDiscount ? postedAmount : parseFloat(totalAmount),
           discountAmount,
           ...(paidAmountValue !== null && { paidAmount: paidAmountValue }),
           ...(unpaidAmountValue !== null && { unpaidAmount: unpaidAmountValue }),
@@ -376,7 +416,17 @@ export async function POST(request: NextRequest) {
           break;
         case 'ADJUSTMENT':
         case 'CREDIT_NOTE':
-          newLedgerBalance -= parseFloat(totalAmount);
+          if (isBalanceDiscount) {
+            const outstanding = outstandingOwedRupees(customer.ledgerBalance);
+            if (postedAmount > outstanding) {
+              throw new Error(
+                `Discount cannot be more than the outstanding balance of Rs ${outstanding.toLocaleString('en-PK')}.`,
+              );
+            }
+            newLedgerBalance -= postedAmount;
+          } else {
+            newLedgerBalance -= parseFloat(totalAmount);
+          }
           break;
       }
 
@@ -585,7 +635,7 @@ export async function POST(request: NextRequest) {
 
     // Optimistically update daily active cache immediately after commit (synchronous & reliable)
     if (customerId) {
-      const totalNum = parseFloat(totalAmount) || 0;
+      const totalNum = (isBalanceDiscount ? postedAmount : parseFloat(totalAmount)) || 0;
       const paidNum = paidAmountValue !== null ? paidAmountValue : (parseFloat(paidAmount) || 0);
 
       const hasReturns =
@@ -630,11 +680,11 @@ export async function POST(request: NextRequest) {
         select: { name: true },
       });
       const customerName = customerForLog?.name || 'Customer';
-      const total = parseFloat(totalAmount);
+      const total = isBalanceDiscount ? postedAmount : parseFloat(totalAmount);
       const transactionLink = `/customers/b2b/${customerId}?tx=${result.id}`;
 
       const detailsParts: string[] = [
-        `Type: ${transactionType}`,
+        `Type: ${isBalanceDiscount ? 'BALANCE_DISCOUNT' : transactionType}`,
         `Customer: ${customerName}`,
         `Bill #: ${result.billSno}`,
         `Total: Rs ${total.toLocaleString()}`,
@@ -674,8 +724,12 @@ export async function POST(request: NextRequest) {
       await notifyUserActivity({
         actorId: session.user.id,
         actorName: session.user.name || session.user.email || 'A user',
-        title: `New B2B ${transactionType} transaction`,
-        message: `${session.user.name || session.user.email} recorded a B2B ${transactionType} of Rs ${total.toLocaleString()} for ${customerName} (Bill #${result.billSno}).${cylinderSummary ? ` Items: ${cylinderSummary}.` : ''}`,
+        title: isBalanceDiscount
+          ? 'B2B balance discount'
+          : `New B2B ${transactionType} transaction`,
+        message: isBalanceDiscount
+          ? `${session.user.name || session.user.email} gave a Rs ${total.toLocaleString()} balance discount to ${customerName} (Bill #${result.billSno}).`
+          : `${session.user.name || session.user.email} recorded a B2B ${transactionType} of Rs ${total.toLocaleString()} for ${customerName} (Bill #${result.billSno}).${cylinderSummary ? ` Items: ${cylinderSummary}.` : ''}`,
         link: transactionLink,
         priority: 'MEDIUM',
         regionId,

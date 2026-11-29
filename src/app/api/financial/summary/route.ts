@@ -7,6 +7,11 @@ import { DEFAULT_WALLETS, buildPaymentMethodTotals, type BankWalletOption } from
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { billDiscountAmount, discountOnce } from '@/lib/b2b-bill-discount';
+import {
+  b2bBalanceDiscountWhere,
+  balanceDiscountProfitDeduction,
+  sumBalanceDiscountRupees,
+} from '@/lib/b2b-balance-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 import { getAllWalletsOpeningNets } from '@/lib/bank-ledger-query';
 
@@ -29,7 +34,7 @@ export async function GET(request: NextRequest) {
         const { startDate, endDate, period, month, year, date, label } = resolved;
 
         // 1. Revenue + B2B items (single fetch used for revenue AND gross profit)
-        const [b2cGasRev, b2cAccRev, b2cDeliveryRev, b2bItems, b2cSecurityRetentionSum, b2cProfit] =
+        const [b2cGasRev, b2cAccRev, b2cDeliveryRev, b2bItems, b2cSecurityRetentionSum, b2cProfit, b2bBalanceDiscounts] =
             await Promise.all([
                 prisma.b2CTransactionGasItem.aggregate({
                     where: {
@@ -104,6 +109,13 @@ export async function GET(request: NextRequest) {
                     },
                     _sum: { actualProfit: true },
                 }),
+                prisma.b2BTransaction.findMany({
+                    where: b2bBalanceDiscountWhere({
+                        date: { gte: startDate, lte: endDate },
+                        ...txRegionScope,
+                    }),
+                    select: { totalAmount: true },
+                }),
             ]);
 
         const b2cSalesRevenue =
@@ -123,8 +135,9 @@ export async function GET(request: NextRequest) {
             return sum + Number(item.totalPrice || 0) - discount;
         }, 0);
 
+        const b2bAllowance = sumBalanceDiscountRupees(b2bBalanceDiscounts);
         const b2cSecurityRetention = Number(b2cSecurityRetentionSum._sum.returnDeduction || 0);
-        const totalRevenue = b2cSalesRevenue + b2bSalesRevenue + b2cSecurityRetention;
+        const totalRevenue = b2cSalesRevenue + b2bSalesRevenue - b2bAllowance + b2cSecurityRetention;
 
         // 2. Expenses (office + personal)
         const [officeExpensesSum, personalExpensesSum] = await Promise.all([
@@ -187,7 +200,10 @@ export async function GET(request: NextRequest) {
             }
         });
 
-        const totalProfit = Number(b2cProfit._sum.actualProfit || 0) + b2bGrossProfit;
+        const totalProfit =
+            Number(b2cProfit._sum.actualProfit || 0) +
+            b2bGrossProfit -
+            balanceDiscountProfitDeduction(b2bAllowance);
 
         // 4. Salaries
         const salaryWhere =

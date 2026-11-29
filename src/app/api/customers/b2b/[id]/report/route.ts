@@ -14,6 +14,7 @@ import {
   isOpeningDuesTransaction,
   OPENING_DUES_REF,
 } from '@/lib/b2b-opening-entries';
+import { isBalanceDiscountTransaction, BALANCE_DISCOUNT_REF } from '@/lib/b2b-balance-discount';
 import { sortTransactionsNewestFirst } from '@/lib/transaction-display-sort';
 import { billDiscountAmount, displayedSaleDebit } from '@/lib/b2b-bill-discount';
 import { formatPaymentMethodLabel } from '@/lib/payment-methods';
@@ -41,7 +42,7 @@ function formatDate(dateString: string | Date): string {
 
 function formatReportReference(ref?: string | null): string {
   const t = (ref || '').trim();
-  if (!t || t === OPENING_DUES_REF || t === 'Payment') return '';
+  if (!t || t === OPENING_DUES_REF || t === BALANCE_DISCOUNT_REF || t === 'Payment') return '';
   return t;
 }
 
@@ -129,6 +130,7 @@ function getTransactionTypeText(transaction: any, cylinderTypeMap?: Map<string, 
   // never mistaken for a normal Sale/Return.
   if (isOpeningDuesTransaction(transaction)) return 'Opening Dues';
   if (isOpeningBalanceTransaction(transaction)) return 'Opening Balance';
+  if (isBalanceDiscountTransaction(transaction)) return 'Balance Discount';
 
   const { saleItems, buybackItems, returnItems } = categorizeItems(transaction.items || [], transaction);
 
@@ -177,6 +179,9 @@ function buildItemsDescription(transaction: any, cylinderTypeMap?: Map<string, {
   }
   if (isOpeningBalanceTransaction(transaction)) {
     return 'Opening Balance';
+  }
+  if (isBalanceDiscountTransaction(transaction)) {
+    return 'Balance Discount';
   }
 
   const { saleItems, buybackItems, returnItems } = categorizeItems(transaction.items || [], transaction);

@@ -12,6 +12,12 @@ import {
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
 import { billDiscountAmount, discountOnce } from '@/lib/b2b-bill-discount';
+import {
+    b2bBalanceDiscountLineItem,
+    b2bBalanceDiscountWhere,
+    balanceDiscountRupees,
+    sumBalanceDiscountRupees,
+} from '@/lib/b2b-balance-discount';
 
 export async function GET(request: NextRequest) {
     try {
@@ -29,7 +35,7 @@ export async function GET(request: NextRequest) {
         });
         const { startDate, endDate, period, month, year, date, label } = resolved;
 
-        const [b2cGasItems, b2cAccessoryItems, b2bItems, b2bPaidSales, b2bPaymentTxs, b2cPayments] = await Promise.all([
+        const [b2cGasItems, b2cAccessoryItems, b2bItems, b2bPaidSales, b2bPaymentTxs, b2cPayments, b2bBalanceDiscounts] = await Promise.all([
             prisma.b2CTransactionGasItem.findMany({
                 where: {
                     transaction: {
@@ -127,6 +133,13 @@ export async function GET(request: NextRequest) {
                     accessoryItems: { select: { totalPrice: true } },
                     securityItems: { select: { totalPrice: true, isReturn: true } },
                 },
+            }),
+            prisma.b2BTransaction.findMany({
+                where: b2bBalanceDiscountWhere({
+                    date: { gte: startDate, lte: endDate },
+                    ...txRegionScope,
+                }),
+                select: { totalAmount: true },
             }),
         ]);
 
@@ -239,6 +252,7 @@ export async function GET(request: NextRequest) {
             quantity: data.qty,
             revenue: data.revenue,
         }));
+        const allowanceItem = b2bBalanceDiscountLineItem(sumBalanceDiscountRupees(b2bBalanceDiscounts));
 
         const b2cCollections: { method: string | null; amount: number }[] = [];
         for (const tx of b2cPayments) {
@@ -286,7 +300,7 @@ export async function GET(request: NextRequest) {
         // One chart-range fetch + in-memory buckets (same totals as per-bucket queries)
         const chartBuckets = getFinancialChartBuckets(resolved);
         const chartRange = getFinancialChartRange(chartBuckets);
-        const [chartB2cGas, chartB2cAcc, chartB2bItems, chartRetentions] = await Promise.all([
+        const [chartB2cGas, chartB2cAcc, chartB2bItems, chartRetentions, chartBalanceDiscounts] = await Promise.all([
             prisma.b2CTransactionGasItem.findMany({
                 where: {
                     transaction: {
@@ -350,6 +364,13 @@ export async function GET(request: NextRequest) {
                 },
                 select: { returnDeduction: true, returnDate: true },
             }),
+            prisma.b2BTransaction.findMany({
+                where: b2bBalanceDiscountWhere({
+                    date: { gte: chartRange.startDate, lte: chartRange.endDate },
+                    ...txRegionScope,
+                }),
+                select: { date: true, totalAmount: true },
+            }),
         ]);
 
         const chartData = chartBuckets.map((bucket) => ({
@@ -395,9 +416,13 @@ export async function GET(request: NextRequest) {
             const idx = findChartBucketIndex(chartBuckets, holding.returnDate);
             if (idx >= 0) chartData[idx].cylinders += Number(holding.returnDeduction || 0);
         }
+        for (const discount of chartBalanceDiscounts) {
+            const idx = findChartBucketIndex(chartBuckets, discount.date);
+            if (idx >= 0) chartData[idx].cylinders -= balanceDiscountRupees(discount.totalAmount);
+        }
 
         return NextResponse.json({
-            items: [...cylinders, ...accessories],
+            items: [...cylinders, ...accessories, ...(allowanceItem ? [allowanceItem] : [])],
             chartData,
             byPaymentMethod,
             period,

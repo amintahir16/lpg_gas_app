@@ -14,6 +14,7 @@ import {
   isOpeningDuesTransaction,
   OPENING_DUES_REF,
 } from '@/lib/b2b-opening-entries';
+import { isBalanceDiscountTransaction, BALANCE_DISCOUNT_REF } from '@/lib/b2b-balance-discount';
 import { formatPaymentMethodLabel } from '@/lib/payment-methods';
 import { billDiscountAmount } from '@/lib/b2b-bill-discount';
 import { logoBase64 } from '@/lib/logoBase64';
@@ -378,6 +379,24 @@ async function generatePDF(
     y += 5.5;
   }
 
+  if (
+    transaction.transactionType === 'ADJUSTMENT' ||
+    transaction.transactionType === 'CREDIT_NOTE'
+  ) {
+    checkPageBreak(8);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(51, 65, 85);
+    doc.text(
+      isBalanceDiscountTransaction(transaction) ? 'Balance Discount' : 'Credit',
+      innerLeft,
+      y,
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(22, 163, 74);
+    doc.text(formatCurrencyRs(Number(transaction.totalAmount || 0)), innerRight, y, { align: 'right' });
+    y += 5.5;
+  }
+
   y += 2;
   drawDashedLine(innerLeft, y, innerRight);
   y += 6;
@@ -447,6 +466,9 @@ async function generatePDF(
       statusText = 'Paid';
       statusColor = [22, 163, 74]; // Green
     }
+  } else if (isBalanceDiscountTransaction(transaction)) {
+    statusText = 'Applied';
+    statusColor = [22, 163, 74];
   }
 
   doc.setFont('helvetica', 'bold');
@@ -466,7 +488,7 @@ async function generatePDF(
   }
 
   const saleReference = String(transaction.paymentReference || '').trim();
-  if (saleReference && saleReference !== OPENING_DUES_REF) {
+  if (saleReference && saleReference !== OPENING_DUES_REF && saleReference !== BALANCE_DISCOUNT_REF) {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(100, 116, 139);
     doc.text('Reference:', innerLeft, y);
