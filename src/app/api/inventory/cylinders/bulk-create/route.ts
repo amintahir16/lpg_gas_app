@@ -6,7 +6,7 @@ import { MAX_BULK_CYLINDER_QUANTITY, normalizeTypeName } from '@/lib/cylinder-ut
 import { logActivity, ActivityAction } from '@/lib/activityLogger';
 import { notifyUserActivity, checkAndNotifyLowCylinderStock } from '@/lib/superAdminNotifier';
 import { getActiveRegionId } from '@/lib/region';
-import { requireAdmin } from '@/lib/apiAuth';
+import { requireSuperAdmin } from '@/lib/apiAuth';
 
 const MAX_CODE_ATTEMPTS = 3;
 
@@ -17,7 +17,7 @@ const MAX_CODE_ATTEMPTS = 3;
  */
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requireSuperAdmin();
     if (!auth.ok) return auth.response;
     const session = auth.session;
     const regionId = getActiveRegionId(request);

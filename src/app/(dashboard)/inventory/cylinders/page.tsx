@@ -627,6 +627,7 @@ export default function CylindersInventoryPage() {
   };
 
   const handleAddCylinder = async (formData: any, qty: number = 1) => {
+    if (session?.user?.role !== 'SUPER_ADMIN') return;
     if (isAddingCylinder) return; // Prevent multiple submissions
 
     setIsAddingCylinder(true);
@@ -828,16 +829,18 @@ export default function CylindersInventoryPage() {
             </p>
           </div>
         </div>
-        <div className="mt-4 sm:mt-0">
-          <Button
-            onClick={() => setShowAddForm(true)}
-            size="sm"
-            className="bg-blue-600 hover:bg-blue-700 text-white shadow-sm h-9"
-          >
-            <PlusIcon className="w-4 h-4 mr-2" />
-            Add Cylinder
-          </Button>
-        </div>
+        {session?.user?.role === 'SUPER_ADMIN' && (
+          <div className="mt-4 sm:mt-0">
+            <Button
+              onClick={() => setShowAddForm(true)}
+              size="sm"
+              className="bg-blue-600 hover:bg-blue-700 text-white shadow-sm h-9"
+            >
+              <PlusIcon className="w-4 h-4 mr-2" />
+              Add Cylinder
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Value summary: per-type cards (dynamic) then Total Cylinders Value / Total Cylinders */}
@@ -1529,8 +1532,8 @@ export default function CylindersInventoryPage() {
         </div>
       )}
 
-      {/* Add Cylinder Modal */}
-      {showAddForm && (
+      {/* Add Cylinder Modal — SUPER_ADMIN only */}
+      {showAddForm && session?.user?.role === 'SUPER_ADMIN' && (
         <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
           <div className="relative mx-auto p-0 border w-full max-w-md shadow-2xl rounded-xl bg-white animate-in zoom-in-95 duration-200">
             <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center rounded-t-xl">

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -66,6 +67,8 @@ const getCylinderTypeColor = (type: string, index?: number) => {
 
 export default function InventoryDashboard() {
   const router = useRouter();
+  const { data: session } = useSession();
+  const isSuperAdmin = session?.user?.role === 'SUPER_ADMIN';
   const [stats, setStats] = useState<InventoryStats>({
     totalCylinders: 0,
     cylindersByType: { domestic: 0, standard: 0, commercial: 0 },
@@ -266,15 +269,17 @@ export default function InventoryDashboard() {
           </CardTitle>
         </CardHeader>
         <CardContent className="pb-4 px-4 pt-0">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4">
-            <Button
-              variant="outline"
-              className="h-16 flex flex-col items-center justify-center space-y-1.5"
-              onClick={() => router.push('/inventory/cylinders/add')}
-            >
-              <CubeIcon className="w-5 h-5 text-gray-600" />
-              <span className="text-[10px] sm:text-xs font-medium text-gray-600">Add Cylinder</span>
-            </Button>
+          <div className={`grid grid-cols-2 gap-3 ${isSuperAdmin ? 'sm:grid-cols-4 lg:grid-cols-4' : 'sm:grid-cols-3 lg:grid-cols-3'}`}>
+            {isSuperAdmin && (
+              <Button
+                variant="outline"
+                className="h-16 flex flex-col items-center justify-center space-y-1.5"
+                onClick={() => router.push('/inventory/cylinders/add')}
+              >
+                <CubeIcon className="w-5 h-5 text-gray-600" />
+                <span className="text-[10px] sm:text-xs font-medium text-gray-600">Add Cylinder</span>
+              </Button>
+            )}
             <Button
               variant="outline"
               className="h-16 flex flex-col items-center justify-center space-y-1.5"

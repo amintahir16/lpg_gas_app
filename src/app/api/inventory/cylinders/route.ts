@@ -5,7 +5,7 @@ import { normalizeTypeName } from '@/lib/cylinder-utils';
 import { logActivity, ActivityAction } from '@/lib/activityLogger';
 import { notifyUserActivity, checkAndNotifyLowCylinderStock } from '@/lib/superAdminNotifier';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
-import { requireAdmin, clampLimit } from '@/lib/apiAuth';
+import { requireAdmin, requireSuperAdmin, clampLimit } from '@/lib/apiAuth';
 
 export async function GET(request: NextRequest) {
   try {
@@ -176,7 +176,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireAdmin();
+    const auth = await requireSuperAdmin();
     if (!auth.ok) return auth.response;
     const session = auth.session;
     const regionId = getActiveRegionId(request);
