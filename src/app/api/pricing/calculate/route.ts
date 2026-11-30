@@ -24,7 +24,7 @@ import {
 export async function GET(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    
+
     if (!session?.user) {
       return NextResponse.json(
         { error: 'Unauthorized', message: 'Authentication required' },
@@ -131,18 +131,68 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Calculate prices
+    // Calculate sale prices from dailyPlantPrice + margin (unchanged)
     const plantPrice118kg = parseFloat(plantPrice.plantPrice118kg.toString());
     const marginPerKg = parseFloat(category.marginPerKg.toString());
-    
+
     const costPerKg = plantPrice118kg / 11.8;
     const endPricePerKg = costPerKg + marginPerKg;
+
+    // Resolve actual cost base (11.8kg) strictly from the latest active gas purchase (no plant price fallback).
+    let latestGasPurchase = await prisma.vendorPurchaseBatch.findFirst({
+      where: {
+        category: 'GAS_PURCHASE',
+        status: 'ACTIVE',
+        undoneAt: null,
+        basePricePer11_8kg: { gt: 0 },
+        ...regionScope,
+      },
+      orderBy: [{ purchaseDate: 'desc' }, { createdAt: 'desc' }],
+      select: {
+        basePricePer11_8kg: true,
+        purchaseDate: true,
+        invoiceNumber: true,
+      },
+    });
+
+    if (!latestGasPurchase && regionId) {
+      latestGasPurchase = await prisma.vendorPurchaseBatch.findFirst({
+        where: {
+          category: 'GAS_PURCHASE',
+          status: 'ACTIVE',
+          undoneAt: null,
+          basePricePer11_8kg: { gt: 0 },
+          regionId: null,
+        },
+        orderBy: [{ purchaseDate: 'desc' }, { createdAt: 'desc' }],
+        select: {
+          basePricePer11_8kg: true,
+          purchaseDate: true,
+          invoiceNumber: true,
+        },
+      });
+    }
+
+    const lastGasPurchaseBase118kg =
+      latestGasPurchase?.basePricePer11_8kg != null
+        ? parseFloat(latestGasPurchase.basePricePer11_8kg.toString())
+        : null;
+    const effectiveCostBase118kg =
+      lastGasPurchaseBase118kg !== null && lastGasPurchaseBase118kg > 0
+        ? lastGasPurchaseBase118kg
+        : 0;
 
     const prices = {
       plantPrice: {
         date: plantPrice.date,
         price118kg: plantPrice118kg,
         notes: plantPrice.notes
+      },
+      costBasePrice: {
+        price118kg: effectiveCostBase118kg,
+        source: effectiveCostBase118kg > 0 ? 'LAST_GAS_PURCHASE' : 'NONE',
+        purchaseDate: latestGasPurchase?.purchaseDate ?? null,
+        invoiceNumber: latestGasPurchase?.invoiceNumber ?? null,
       },
       customer: {
         id: customer.id,
@@ -179,7 +229,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    
+
     if (!session?.user) {
       return NextResponse.json(
         { error: 'Unauthorized', message: 'Authentication required' },

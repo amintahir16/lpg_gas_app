@@ -399,6 +399,9 @@ export default function B2BCustomerDetailPage() {
     };
 
     fetchAvailableCylinderTypes();
+    if (showTransactionForm) {
+      void fetchCalculatedPrices();
+    }
   }, [showTransactionForm, showOpeningDuesModal]);
 
   // Fetch cylinder dues dynamically
@@ -411,7 +414,7 @@ export default function B2BCustomerDetailPage() {
         const params = new URLSearchParams();
         if (dateFilter.startDate) params.append('startDate', dateFilter.startDate);
         if (dateFilter.endDate) params.append('endDate', dateFilter.endDate);
-        
+
         const response = await fetch(`/api/customers/b2b/${customerId}/cylinder-dues?${params.toString()}`);
         if (response.ok) {
           const data = await response.json();
@@ -851,10 +854,10 @@ export default function B2BCustomerDetailPage() {
         }
       }
 
-      // Persist plant cost so realized profit tracks (sell − cost) when unit price is edited
-      const plantPrice118 = Number(pricingInfo?.plantPrice?.price118kg) || 0;
+      // Persist last gas purchase cost (11.8kg base) so realized profit tracks (sell − cost)
+      const costBase118 = Number(pricingInfo?.costBasePrice?.price118kg) || 0;
       const capacityForCost = getCapacityFromTypeString(cylTypeForPricing);
-      newItems[index].costPrice = calculateGasUnitCostFromPlant(plantPrice118, capacityForCost);
+      newItems[index].costPrice = calculateGasUnitCostFromPlant(costBase118, capacityForCost);
     } else if (
       (field === 'cylinderVariantKey' || field === 'cylinderType') &&
       !cylTypeForPricing
@@ -872,8 +875,8 @@ export default function B2BCustomerDetailPage() {
           newItems[index].pricePerItem = calculatedPrice;
         }
         if (!newItems[index].costPrice) {
-          const plantPrice118 = Number(pricingInfo?.plantPrice?.price118kg) || 0;
-          newItems[index].costPrice = calculateGasUnitCostFromPlant(plantPrice118, cylinderCapacity);
+          const costBase118 = Number(pricingInfo?.costBasePrice?.price118kg) || 0;
+          newItems[index].costPrice = calculateGasUnitCostFromPlant(costBase118, cylinderCapacity);
         }
       }
     }
@@ -1078,7 +1081,7 @@ export default function B2BCustomerDetailPage() {
   const applyCalculatedPrices = () => {
     if (!pricingInfo) return;
 
-    const plantPrice118 = Number(pricingInfo?.plantPrice?.price118kg) || 0;
+    const costBase118 = Number(pricingInfo?.costBasePrice?.price118kg) || 0;
 
     const updatedItems = gasItems.map(item => {
       let calculatedPrice = 0;
@@ -1100,7 +1103,7 @@ export default function B2BCustomerDetailPage() {
       return {
         ...item,
         pricePerItem: calculatedPrice > 0 ? Math.round(calculatedPrice) : item.pricePerItem,
-        costPrice: calculateGasUnitCostFromPlant(plantPrice118, capacity) || item.costPrice || 0,
+        costPrice: calculateGasUnitCostFromPlant(costBase118, capacity),
       };
     });
 
@@ -2027,8 +2030,8 @@ export default function B2BCustomerDetailPage() {
                 <div className="pt-1 animate-in fade-in slide-in-from-bottom-2 duration-500">
                   <div className="flex items-center justify-between mb-3">
                     <h4 className="text-[11px] font-extrabold text-indigo-700 uppercase tracking-[0.2em] flex items-center gap-2">
-                       <div className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
-                       Buyback Analytics Summary
+                      <div className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse" />
+                      Buyback Analytics Summary
                     </h4>
                     {(dateFilter.startDate || dateFilter.endDate) && (
                       <span className="text-[9px] font-medium bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded-full border border-indigo-100">
@@ -2051,7 +2054,7 @@ export default function B2BCustomerDetailPage() {
                         <span className="text-[9px] font-extrabold text-indigo-400 uppercase tracking-tighter">kg</span>
                       </div>
                     </div>
-                    
+
                     <div className="bg-gradient-to-br from-white to-emerald-50/20 border border-emerald-100 rounded-lg p-2 shadow-sm hover:shadow-md transition-all relative overflow-hidden group flex flex-col items-center justify-center min-h-[65px]">
                       <div className="absolute top-0 right-0 p-1.5 opacity-5 group-hover:scale-110 transition-transform">
                         <span className="text-lg font-black text-emerald-600">Rs</span>
@@ -2065,7 +2068,7 @@ export default function B2BCustomerDetailPage() {
                       </div>
                     </div>
                   </div>
-                  
+
                   <p className="mt-3 text-[10px] text-gray-400 italic text-right font-medium">
                     * Cumulative gas buyback activity summary for this client.
                   </p>
@@ -2668,11 +2671,10 @@ export default function B2BCustomerDetailPage() {
                   return (
                     <div
                       key={index}
-                      className={`grid gap-x-2 gap-y-1 p-3 rounded-lg border border-gray-200 bg-gray-50/60 items-center ${
-                        openingDuesRows.length > 1
-                          ? 'grid-cols-[minmax(0,1fr)_5.5rem_2.25rem]'
-                          : 'grid-cols-[minmax(0,1fr)_5.5rem]'
-                      }`}
+                      className={`grid gap-x-2 gap-y-1 p-3 rounded-lg border border-gray-200 bg-gray-50/60 items-center ${openingDuesRows.length > 1
+                        ? 'grid-cols-[minmax(0,1fr)_5.5rem_2.25rem]'
+                        : 'grid-cols-[minmax(0,1fr)_5.5rem]'
+                        }`}
                     >
                       <label className="text-[11px] font-medium text-gray-600 leading-none">Cylinder Type</label>
                       <label className="text-[11px] font-medium text-gray-600 leading-none">Quantity</label>
@@ -2882,96 +2884,99 @@ export default function B2BCustomerDetailPage() {
 
 
                     <div className="overflow-x-auto -mx-4 px-4">
-                    <table className="w-full min-w-[600px]">
-                      <thead>
-                        <tr className="border-b border-gray-200 text-xs text-gray-500 uppercase tracking-wider">
-                          <th className="text-left py-2 px-2 font-medium w-[35%]">Cylinder Type</th>
-                          <th className="text-left py-2 px-2 font-medium w-[15%]">Quantity</th>
-                          <th className="text-left py-2 px-2 font-medium w-[20%]">Price/Unit</th>
-                          <th className="text-left py-2 px-2 font-medium w-[20%]">Total</th>
-                          <th className="text-center py-2 px-2 font-medium w-[10%]"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {gasItems.map((item, index) => {
-                          const lookupKey = item.cylinderVariantKey || item.cylinderType;
-                          const fullStockCount = getFullStockCount(lookupKey);
-                          const isExceedingStock = item.delivered > 0 && fullStockCount > 0 && item.delivered > fullStockCount;
+                      <table className="w-full min-w-[600px]">
+                        <thead>
+                          <tr className="border-b border-gray-200 text-xs text-gray-500 uppercase tracking-wider">
+                            <th className="text-left py-2 px-2 font-medium w-[35%]">Cylinder Type</th>
+                            <th className="text-left py-2 px-2 font-medium w-[15%]">Quantity</th>
+                            <th className="text-left py-2 px-2 font-medium w-[20%]">Price/Unit</th>
+                            <th className="text-left py-2 px-2 font-medium w-[20%]">Total</th>
+                            <th className="text-center py-2 px-2 font-medium w-[10%]"></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {gasItems.map((item, index) => {
+                            const lookupKey = item.cylinderVariantKey || item.cylinderType;
+                            const fullStockCount = getFullStockCount(lookupKey);
+                            const isExceedingStock = item.delivered > 0 && fullStockCount > 0 && item.delivered > fullStockCount;
 
-                          return (
-                            <tr key={index} id={`cylinder-item-${index}`} className="border-b border-gray-100">
-                              <td className="py-2 px-2 align-top">
-                                <div className="relative">
-                                  <CustomSelect
-                                    value={item.cylinderVariantKey || ''}
-                                    onChange={(val) => updateGasItem(index, 'cylinderVariantKey', val)}
-                                    placeholder="Select type..."
-                                    options={availableCylinderTypes.map((stat) => ({
-                                      value: stat.variantKey,
-                                      label: stat.type
-                                    }))}
-                                    className="h-9 text-sm"
+                            return (
+                              <tr key={index} id={`cylinder-item-${index}`} className="border-b border-gray-100">
+                                <td className="py-2 px-2 align-top">
+                                  <div className="relative">
+                                    <CustomSelect
+                                      value={item.cylinderVariantKey || ''}
+                                      onChange={(val) => updateGasItem(index, 'cylinderVariantKey', val)}
+                                      placeholder="Select type..."
+                                      options={availableCylinderTypes.map((stat) => ({
+                                        value: stat.variantKey,
+                                        label: stat.type
+                                      }))}
+                                      className="h-9 text-sm"
+                                    />
+                                  </div>
+                                  {item.cylinderType && (
+                                    <div className="text-xs text-gray-500 mt-1">Stock: {fullStockCount} units</div>
+                                  )}
+                                </td>
+                                <td className="py-2 px-2 align-top">
+                                  <Input
+                                    type="number"
+                                    min="0"
+                                    value={item.delivered || ''}
+                                    onChange={(e) => updateGasItem(index, 'delivered', parseInt(e.target.value) || 0)}
+                                    disabled={!item.cylinderType}
+                                    className={`w-full px-3 py-1 text-sm border border-gray-300 rounded-md ${isExceedingStock ? 'border-red-500 bg-red-50' : 'bg-white'} ${!item.cylinderType ? 'bg-gray-100' : ''} focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 h-9`}
+                                    placeholder="0"
                                   />
-                                </div>
-                                {item.cylinderType && (
-                                  <div className="text-xs text-gray-500 mt-1">Stock: {fullStockCount} units</div>
-                                )}
-                              </td>
-                              <td className="py-2 px-2 align-top">
-                                <Input
-                                  type="number"
-                                  min="0"
-                                  value={item.delivered || ''}
-                                  onChange={(e) => updateGasItem(index, 'delivered', parseInt(e.target.value) || 0)}
-                                  disabled={!item.cylinderType}
-                                  className={`w-full px-3 py-1 text-sm border border-gray-300 rounded-md ${isExceedingStock ? 'border-red-500 bg-red-50' : 'bg-white'} ${!item.cylinderType ? 'bg-gray-100' : ''} focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 h-9`}
-                                  placeholder="0"
-                                />
-                                {isExceedingStock && <div className="text-xs text-red-600 mt-1">Exceeds stock!</div>}
-                              </td>
-                              <td className="py-2 px-2 align-top">
-                                <Input
-                                  type="number"
-                                  min="0"
-                                  step="1"
-                                  inputMode="numeric"
-                                  value={item.pricePerItem || ''}
-                                  onChange={(e) => {
-                                    const raw = e.target.value;
-                                    updateGasItem(
-                                      index,
-                                      'pricePerItem',
-                                      raw === '' ? 0 : Math.max(0, Math.round(Number(raw)) || 0)
-                                    );
-                                  }}
-                                  onWheel={(e) => (e.target as HTMLInputElement).blur()}
-                                  disabled={!item.cylinderType}
-                                  title="Defaults from margin pricing; you can adjust the unit price"
-                                  className={`w-full px-3 py-1 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 h-9 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield] ${!item.cylinderType ? 'bg-gray-100' : 'bg-white'}`}
-                                  placeholder="0"
-                                />
-                              </td>
-                              <td className="py-2 px-2 align-top">
-                                <div className="w-full px-3 py-2 text-sm font-semibold text-gray-900 flex items-center">
-                                  {formatCurrency(item.delivered * item.pricePerItem)}
-                                </div>
-                              </td>
-                              <td className="py-2 px-2 text-center align-top">
-                                {gasItems.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => removeGasItemRow(index)}
-                                    className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded mt-2"
-                                  >
-                                    <XMarkIcon className="w-4 h-4" />
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                                  {isExceedingStock && <div className="text-xs text-red-600 mt-1">Exceeds stock!</div>}
+                                </td>
+                                <td className="py-2 px-2 align-top">
+                                  <Input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    inputMode="numeric"
+                                    value={item.pricePerItem || ''}
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      updateGasItem(
+                                        index,
+                                        'pricePerItem',
+                                        raw === '' ? 0 : Math.max(0, Math.round(Number(raw)) || 0)
+                                      );
+                                    }}
+                                    onWheel={(e) => (e.target as HTMLInputElement).blur()}
+                                    disabled={!item.cylinderType}
+                                    title="Defaults from margin pricing; you can adjust the unit price"
+                                    className={`w-full px-3 py-1 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 h-9 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield] ${!item.cylinderType ? 'bg-gray-100' : 'bg-white'}`}
+                                    placeholder="0"
+                                  />
+                                  {(item.costPrice ?? 0) > 0 && (
+                                    <div className="text-[10px] text-gray-400 mt-0.5">Cost: {item.costPrice}</div>
+                                  )}
+                                </td>
+                                <td className="py-2 px-2 align-top">
+                                  <div className="w-full px-3 py-2 text-sm font-semibold text-gray-900 flex items-center">
+                                    {formatCurrency(item.delivered * item.pricePerItem)}
+                                  </div>
+                                </td>
+                                <td className="py-2 px-2 text-center align-top">
+                                  {gasItems.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => removeGasItemRow(index)}
+                                      className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded mt-2"
+                                    >
+                                      <XMarkIcon className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
                     <Button
                       type="button"
@@ -3020,121 +3025,121 @@ export default function B2BCustomerDetailPage() {
                     </div>
 
                     <div className="overflow-x-auto -mx-4 px-4">
-                    <table className="w-full min-w-[700px]">
-                      <thead>
-                        <tr className="border-b border-gray-200 text-xs text-gray-500 uppercase tracking-wider">
-                          <th className="text-left py-2 px-2 font-medium">Cylinder Type</th>
-                          <th className="text-left py-2 px-2 font-medium">Empty Qty</th>
-                          <th className="text-left py-2 px-2 font-medium">Buyback Qty</th>
-                          <th className="text-left py-2 px-2 font-medium">Remaining Kg</th>
-                          <th className="text-left py-2 px-2 font-medium">Rate %</th>
-                          <th className="text-left py-2 px-2 font-medium">Credit</th>
-                          <th className="text-center py-2 px-2 font-medium w-16"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {returnItems.map((item, index) => (
-                          <tr key={index} className="border-b border-gray-100">
-                            <td className="py-2 px-2 align-top">
-                              <div className="relative">
-                                <CustomSelect
-                                  value={item.cylinderVariantKey || ''}
-                                  onChange={(val) => updateReturnItem(index, 'cylinderVariantKey', val)}
-                                  placeholder="Select type..."
-                                  options={cylinderDues
-                                    .filter((due) => due.count > 0)
-                                    .map((due) => ({
-                                      // Use dues (WITH_CUSTOMER), not inventory stock — types
-                                      // still owed by the customer must stay selectable even when
-                                      // FULL/EMPTY inventory for that type was removed.
-                                      value: due.variantKey || due.cylinderType,
-                                      label: due.displayName,
-                                    }))}
-                                  className="h-9 text-sm"
-                                />
-                              </div>
-                              {item.cylinderType && (
-                                <div className="text-xs text-gray-500 mt-1">Remaining Due: {getCurrentCylinderDue(item.cylinderVariantKey || item.cylinderType)} units</div>
-                              )}
-                            </td>
-                            <td className="py-2 px-2 align-top">
-                              <Input
-                                type="number"
-                                min="0"
-                                value={item.emptyReturned || ''}
-                                onChange={(e) => updateReturnItem(index, 'emptyReturned', parseInt(e.target.value) || 0)}
-                                disabled={!item.cylinderType}
-                                className={`w-16 px-3 py-1 text-sm border border-gray-300 rounded-md ${!item.cylinderType ? 'bg-gray-100' : 'bg-white'} focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 h-9`}
-                                placeholder="0"
-                              />
-                            </td>
-                            <td className="py-2 px-2 align-top">
-                              <Input
-                                type="number"
-                                min="0"
-                                value={item.buybackQuantity || ''}
-                                onChange={(e) => updateReturnItem(index, 'buybackQuantity', parseInt(e.target.value) || 0)}
-                                disabled={!item.cylinderType}
-                                className={`w-16 px-3 py-1 text-sm border border-gray-300 rounded-md ${!item.cylinderType ? 'bg-gray-100' : 'bg-white'} focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 h-9`}
-                                placeholder="0"
-                              />
-                            </td>
-                            <td className="py-2 px-2 align-top">
-                              <Input
-                                type="number"
-                                min="0"
-                                step="0.1"
-                                value={item.remainingKg || ''}
-                                onChange={(e) => updateReturnItem(index, 'remainingKg', parseFloat(e.target.value) || 0)}
-                                disabled={!item.cylinderType || item.buybackQuantity === 0}
-                                className={`w-20 px-3 py-1 text-sm border border-gray-300 rounded-md ${(!item.cylinderType || item.buybackQuantity === 0) ? 'bg-gray-100' : 'bg-white'} focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 h-9`}
-                                placeholder="0"
-                              />
-                            </td>
-                            <td className="py-2 px-2 align-top">
-                              <div className="flex items-center gap-1">
+                      <table className="w-full min-w-[700px]">
+                        <thead>
+                          <tr className="border-b border-gray-200 text-xs text-gray-500 uppercase tracking-wider">
+                            <th className="text-left py-2 px-2 font-medium">Cylinder Type</th>
+                            <th className="text-left py-2 px-2 font-medium">Empty Qty</th>
+                            <th className="text-left py-2 px-2 font-medium">Buyback Qty</th>
+                            <th className="text-left py-2 px-2 font-medium">Remaining Kg</th>
+                            <th className="text-left py-2 px-2 font-medium">Rate %</th>
+                            <th className="text-left py-2 px-2 font-medium">Credit</th>
+                            <th className="text-center py-2 px-2 font-medium w-16"></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {returnItems.map((item, index) => (
+                            <tr key={index} className="border-b border-gray-100">
+                              <td className="py-2 px-2 align-top">
+                                <div className="relative">
+                                  <CustomSelect
+                                    value={item.cylinderVariantKey || ''}
+                                    onChange={(val) => updateReturnItem(index, 'cylinderVariantKey', val)}
+                                    placeholder="Select type..."
+                                    options={cylinderDues
+                                      .filter((due) => due.count > 0)
+                                      .map((due) => ({
+                                        // Use dues (WITH_CUSTOMER), not inventory stock — types
+                                        // still owed by the customer must stay selectable even when
+                                        // FULL/EMPTY inventory for that type was removed.
+                                        value: due.variantKey || due.cylinderType,
+                                        label: due.displayName,
+                                      }))}
+                                    className="h-9 text-sm"
+                                  />
+                                </div>
+                                {item.cylinderType && (
+                                  <div className="text-xs text-gray-500 mt-1">Remaining Due: {getCurrentCylinderDue(item.cylinderVariantKey || item.cylinderType)} units</div>
+                                )}
+                              </td>
+                              <td className="py-2 px-2 align-top">
                                 <Input
                                   type="number"
-                                  min="50"
-                                  max="100"
-                                  value={item.buybackRate !== undefined ? Number((item.buybackRate * 100).toFixed(2)) : 60}
-                                  onChange={(e) => {
-                                    const val = parseFloat(e.target.value) || 0;
-                                    const clamped = Math.min(100, val);
-                                    updateReturnItem(index, 'buybackRate', clamped / 100);
-                                  }}
-                                  onBlur={(e) => {
-                                    const val = parseFloat(e.target.value) || 0;
-                                    if (val < 50) {
-                                      updateReturnItem(index, 'buybackRate', 0.5);
-                                    }
-                                  }}
-                                  disabled={!item.cylinderType || item.buybackQuantity === 0}
-                                  className={`w-16 px-3 py-1 text-sm text-center border border-gray-300 rounded-md ${(!item.cylinderType || item.buybackQuantity === 0) ? 'bg-gray-100' : 'bg-white'} focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 h-9`}
+                                  min="0"
+                                  value={item.emptyReturned || ''}
+                                  onChange={(e) => updateReturnItem(index, 'emptyReturned', parseInt(e.target.value) || 0)}
+                                  disabled={!item.cylinderType}
+                                  className={`w-16 px-3 py-1 text-sm border border-gray-300 rounded-md ${!item.cylinderType ? 'bg-gray-100' : 'bg-white'} focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 h-9`}
+                                  placeholder="0"
                                 />
-                                <span className="text-xs text-gray-500">%</span>
-                              </div>
-                            </td>
-                            <td className="py-2 px-2 align-top">
-                              <div className={`w-full px-3 py-2 text-sm font-semibold ${item.buybackCredit > 0 ? 'text-green-600' : 'text-gray-400'}`}>
-                                {formatCurrency(item.buybackCredit)}
-                              </div>
-                            </td>
-                            <td className="py-2 px-2 text-center align-top">
-                              {returnItems.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => removeReturnItemRow(index)}
-                                  className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded"
-                                >
-                                  <XMarkIcon className="w-4 h-4" />
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                              </td>
+                              <td className="py-2 px-2 align-top">
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={item.buybackQuantity || ''}
+                                  onChange={(e) => updateReturnItem(index, 'buybackQuantity', parseInt(e.target.value) || 0)}
+                                  disabled={!item.cylinderType}
+                                  className={`w-16 px-3 py-1 text-sm border border-gray-300 rounded-md ${!item.cylinderType ? 'bg-gray-100' : 'bg-white'} focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 h-9`}
+                                  placeholder="0"
+                                />
+                              </td>
+                              <td className="py-2 px-2 align-top">
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="0.1"
+                                  value={item.remainingKg || ''}
+                                  onChange={(e) => updateReturnItem(index, 'remainingKg', parseFloat(e.target.value) || 0)}
+                                  disabled={!item.cylinderType || item.buybackQuantity === 0}
+                                  className={`w-20 px-3 py-1 text-sm border border-gray-300 rounded-md ${(!item.cylinderType || item.buybackQuantity === 0) ? 'bg-gray-100' : 'bg-white'} focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 h-9`}
+                                  placeholder="0"
+                                />
+                              </td>
+                              <td className="py-2 px-2 align-top">
+                                <div className="flex items-center gap-1">
+                                  <Input
+                                    type="number"
+                                    min="50"
+                                    max="100"
+                                    value={item.buybackRate !== undefined ? Number((item.buybackRate * 100).toFixed(2)) : 60}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value) || 0;
+                                      const clamped = Math.min(100, val);
+                                      updateReturnItem(index, 'buybackRate', clamped / 100);
+                                    }}
+                                    onBlur={(e) => {
+                                      const val = parseFloat(e.target.value) || 0;
+                                      if (val < 50) {
+                                        updateReturnItem(index, 'buybackRate', 0.5);
+                                      }
+                                    }}
+                                    disabled={!item.cylinderType || item.buybackQuantity === 0}
+                                    className={`w-16 px-3 py-1 text-sm text-center border border-gray-300 rounded-md ${(!item.cylinderType || item.buybackQuantity === 0) ? 'bg-gray-100' : 'bg-white'} focus:outline-none focus:ring-2 focus:ring-orange-500 focus:border-orange-500 h-9`}
+                                  />
+                                  <span className="text-xs text-gray-500">%</span>
+                                </div>
+                              </td>
+                              <td className="py-2 px-2 align-top">
+                                <div className={`w-full px-3 py-2 text-sm font-semibold ${item.buybackCredit > 0 ? 'text-green-600' : 'text-gray-400'}`}>
+                                  {formatCurrency(item.buybackCredit)}
+                                </div>
+                              </td>
+                              <td className="py-2 px-2 text-center align-top">
+                                {returnItems.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeReturnItemRow(index)}
+                                    className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded"
+                                  >
+                                    <XMarkIcon className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                     <Button
                       type="button"
@@ -3261,99 +3266,98 @@ export default function B2BCustomerDetailPage() {
 
                       return (
                         <>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Amount (PKR)</label>
-                        <Input
-                          type="number"
-                          min="0"
-                          step="1"
-                          value={salePaymentAmount || ''}
-                          onChange={(e) => {
-                            setIsAutoPayment(false); // Disable auto-sync on manual input
-                            setSalePaymentAmount(Math.round(parseFloat(e.target.value) || 0));
-                          }}
-                          placeholder="0"
-                          className={`w-full px-3 py-1 text-sm border rounded-md focus:outline-none focus:ring-2 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield] h-9 ${
-                            isAutoPayment
-                              ? 'border-blue-400 bg-blue-50 ring-2 ring-blue-100 focus:ring-blue-500 focus:border-blue-500'
-                              : 'border-gray-300 bg-white focus:ring-blue-500 focus:border-blue-500'
-                          }`}
-                          onWheel={(e) => e.currentTarget.blur()}
-                        />
-                        {hasSaleCharges && salePaymentAmount > txnSummary.netAmount ? (
-                          <p className="mt-1.5 text-xs font-medium text-green-600">
-                            {creditCreated > 0 && excessAppliedToOutstanding > 0
-                              ? `${formatCurrency(creditCreated)} will be added as customer credit (${formatCurrency(excessAppliedToOutstanding)} applied to previous outstanding).`
-                              : creditCreated > 0
-                                ? `${formatCurrency(creditCreated)} will be added as customer credit.`
-                                : `${formatCurrency(excessAppliedToOutstanding)} will be applied towards previous outstanding balance.`}
-                          </p>
-                        ) : hasSaleCharges && salePaymentAmount === txnSummary.netAmount && salePaymentAmount > 0 ? (
-                          <p className="mt-1.5 text-xs text-gray-500">
-                            This transaction will be fully paid.
-                          </p>
-                        ) : hasSaleCharges && salePaymentAmount > 0 && salePaymentAmount < txnSummary.netAmount ? (
-                          <p className="mt-1.5 text-xs text-gray-500">
-                            Remaining {formatCurrency(txnSummary.netAmount - salePaymentAmount)} will be added to customer&apos;s outstanding balance.
-                          </p>
-                        ) : isPaymentOnly && creditCreated > 0 ? (
-                          <p className="mt-1.5 text-xs font-medium text-green-600">
-                            {formatCurrency(creditCreated)} will be added as customer credit.
-                          </p>
-                        ) : (
-                          <p className="mt-1.5 text-xs text-gray-500">
-                            {hasSaleCharges
-                              ? `Net amount for this transaction: ${formatCurrency(txnSummary.netAmount)}`
-                              : isPaymentOnly
-                                ? outstandingOwed > 0
-                                  ? `Outstanding owed: ${formatCurrency(outstandingOwed)}. Any excess will become customer credit.`
-                                  : 'This payment will be added as customer credit.'
-                                : 'Payment will be applied to customer account balance.'}
-                          </p>
-                        )}
-                      </div>
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Method</label>
-                        <CustomSelect
-                          name="salePaymentMethod"
-                          value={salePaymentMethod}
-                          onChange={(val) => setSalePaymentMethod(val as string)}
-                          placeholder="Select method"
-                          options={paymentMethodOptions}
-                          className="h-9"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Reference (Optional)</label>
-                        <Input
-                          value={salePaymentReference}
-                          onChange={(e) => setSalePaymentReference(e.target.value)}
-                          placeholder="Page #, Check #, Trans ID..."
-                          className="w-full px-3 py-1 text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 h-9"
-                        />
-                      </div>
-                    </div>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700 mb-1">Amount (PKR)</label>
+                              <Input
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={salePaymentAmount || ''}
+                                onChange={(e) => {
+                                  setIsAutoPayment(false); // Disable auto-sync on manual input
+                                  setSalePaymentAmount(Math.round(parseFloat(e.target.value) || 0));
+                                }}
+                                placeholder="0"
+                                className={`w-full px-3 py-1 text-sm border rounded-md focus:outline-none focus:ring-2 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield] h-9 ${isAutoPayment
+                                  ? 'border-blue-400 bg-blue-50 ring-2 ring-blue-100 focus:ring-blue-500 focus:border-blue-500'
+                                  : 'border-gray-300 bg-white focus:ring-blue-500 focus:border-blue-500'
+                                  }`}
+                                onWheel={(e) => e.currentTarget.blur()}
+                              />
+                              {hasSaleCharges && salePaymentAmount > txnSummary.netAmount ? (
+                                <p className="mt-1.5 text-xs font-medium text-green-600">
+                                  {creditCreated > 0 && excessAppliedToOutstanding > 0
+                                    ? `${formatCurrency(creditCreated)} will be added as customer credit (${formatCurrency(excessAppliedToOutstanding)} applied to previous outstanding).`
+                                    : creditCreated > 0
+                                      ? `${formatCurrency(creditCreated)} will be added as customer credit.`
+                                      : `${formatCurrency(excessAppliedToOutstanding)} will be applied towards previous outstanding balance.`}
+                                </p>
+                              ) : hasSaleCharges && salePaymentAmount === txnSummary.netAmount && salePaymentAmount > 0 ? (
+                                <p className="mt-1.5 text-xs text-gray-500">
+                                  This transaction will be fully paid.
+                                </p>
+                              ) : hasSaleCharges && salePaymentAmount > 0 && salePaymentAmount < txnSummary.netAmount ? (
+                                <p className="mt-1.5 text-xs text-gray-500">
+                                  Remaining {formatCurrency(txnSummary.netAmount - salePaymentAmount)} will be added to customer&apos;s outstanding balance.
+                                </p>
+                              ) : isPaymentOnly && creditCreated > 0 ? (
+                                <p className="mt-1.5 text-xs font-medium text-green-600">
+                                  {formatCurrency(creditCreated)} will be added as customer credit.
+                                </p>
+                              ) : (
+                                <p className="mt-1.5 text-xs text-gray-500">
+                                  {hasSaleCharges
+                                    ? `Net amount for this transaction: ${formatCurrency(txnSummary.netAmount)}`
+                                    : isPaymentOnly
+                                      ? outstandingOwed > 0
+                                        ? `Outstanding owed: ${formatCurrency(outstandingOwed)}. Any excess will become customer credit.`
+                                        : 'This payment will be added as customer credit.'
+                                      : 'Payment will be applied to customer account balance.'}
+                                </p>
+                              )}
+                            </div>
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700 mb-1">Method</label>
+                              <CustomSelect
+                                name="salePaymentMethod"
+                                value={salePaymentMethod}
+                                onChange={(val) => setSalePaymentMethod(val as string)}
+                                placeholder="Select method"
+                                options={paymentMethodOptions}
+                                className="h-9"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700 mb-1">Reference (Optional)</label>
+                              <Input
+                                value={salePaymentReference}
+                                onChange={(e) => setSalePaymentReference(e.target.value)}
+                                placeholder="Page #, Check #, Trans ID..."
+                                className="w-full px-3 py-1 text-sm border border-gray-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 h-9"
+                              />
+                            </div>
+                          </div>
 
-                    {/* Quick Pay Button */}
-                    {maxAllowedPayment > 0 && (
-                        <Button
-                          type="button"
-                          onClick={() => {
-                            setIsAutoPayment(!isPaymentOnly);
-                            setSalePaymentAmount(maxAllowedPayment);
-                          }}
-                          variant={isAutoPayment ? "default" : "outline"}
-                          size="sm"
-                          className={`mt-3 text-blue-700 border-blue-300 hover:bg-blue-50 ${isAutoPayment ? 'bg-blue-100 ring-2 ring-blue-400' : ''}`}
-                        >
-                          {isAutoPayment
-                            ? '✓ Auto-Syncing'
-                            : isPaymentOnly
-                              ? `Pay Full Outstanding (${formatCurrency(maxAllowedPayment)})`
-                              : `Pay Full Amount (${formatCurrency(maxAllowedPayment)})`}
-                        </Button>
-                    )}
+                          {/* Quick Pay Button */}
+                          {maxAllowedPayment > 0 && (
+                            <Button
+                              type="button"
+                              onClick={() => {
+                                setIsAutoPayment(!isPaymentOnly);
+                                setSalePaymentAmount(maxAllowedPayment);
+                              }}
+                              variant={isAutoPayment ? "default" : "outline"}
+                              size="sm"
+                              className={`mt-3 text-blue-700 border-blue-300 hover:bg-blue-50 ${isAutoPayment ? 'bg-blue-100 ring-2 ring-blue-400' : ''}`}
+                            >
+                              {isAutoPayment
+                                ? '✓ Auto-Syncing'
+                                : isPaymentOnly
+                                  ? `Pay Full Outstanding (${formatCurrency(maxAllowedPayment)})`
+                                  : `Pay Full Amount (${formatCurrency(maxAllowedPayment)})`}
+                            </Button>
+                          )}
                         </>
                       );
                     })()}
@@ -4295,74 +4299,74 @@ export default function B2BCustomerDetailPage() {
                       userRole === 'SUPER_ADMIN'
                         ? ''
                         : formatTransactionUndoWindowRemaining(
-                            transactionUndoWindowRemainingMs(createdAt, now)
-                          );
+                          transactionUndoWindowRemainingMs(createdAt, now)
+                        );
                     return (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={async () => {
-                      const confirmed = await confirm({
-                        title: 'Undo transaction',
-                        description:
-                          `Are you sure you want to undo this transaction?\n\n` +
-                          `This will:\n` +
-                          `- Reverse all balance changes\n` +
-                          `- Return inventory items\n` +
-                          `- Update cylinder counts\n\n` +
-                          `Transaction: ${selectedTransaction.billSno}\n` +
-                          `Type: ${selectedTransaction.transactionType}\n` +
-                          `Amount: ${formatCurrency(selectedTransaction.totalAmount)}\n\n` +
-                          `This action cannot be undone.`,
-                        confirmLabel: 'OK',
-                        cancelLabel: 'Cancel',
-                        variant: 'destructive',
-                      });
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={async () => {
+                          const confirmed = await confirm({
+                            title: 'Undo transaction',
+                            description:
+                              `Are you sure you want to undo this transaction?\n\n` +
+                              `This will:\n` +
+                              `- Reverse all balance changes\n` +
+                              `- Return inventory items\n` +
+                              `- Update cylinder counts\n\n` +
+                              `Transaction: ${selectedTransaction.billSno}\n` +
+                              `Type: ${selectedTransaction.transactionType}\n` +
+                              `Amount: ${formatCurrency(selectedTransaction.totalAmount)}\n\n` +
+                              `This action cannot be undone.`,
+                            confirmLabel: 'OK',
+                            cancelLabel: 'Cancel',
+                            variant: 'destructive',
+                          });
 
-                      if (!confirmed) return;
+                          if (!confirmed) return;
 
-                      // prompt() returns null when Cancel is pressed — abort undo.
-                      // Empty string means OK with no reason (reason is optional).
-                      const reasonInput = window.prompt(
-                        'Please provide a reason for undoing this transaction (optional):'
-                      );
-                      if (reasonInput === null) return;
-                      const reason = reasonInput.trim() || undefined;
+                          // prompt() returns null when Cancel is pressed — abort undo.
+                          // Empty string means OK with no reason (reason is optional).
+                          const reasonInput = window.prompt(
+                            'Please provide a reason for undoing this transaction (optional):'
+                          );
+                          if (reasonInput === null) return;
+                          const reason = reasonInput.trim() || undefined;
 
-                      try {
-                        setUndoingTransaction(true);
-                        const response = await fetch(`/api/customers/b2b/transactions/${selectedTransaction.id}/undo`, {
-                          method: 'POST',
-                          headers: {
-                            'Content-Type': 'application/json',
-                          },
-                          body: JSON.stringify({ reason })
-                        });
+                          try {
+                            setUndoingTransaction(true);
+                            const response = await fetch(`/api/customers/b2b/transactions/${selectedTransaction.id}/undo`, {
+                              method: 'POST',
+                              headers: {
+                                'Content-Type': 'application/json',
+                              },
+                              body: JSON.stringify({ reason })
+                            });
 
-                        if (response.ok) {
-                          alert('Transaction successfully undone. All changes have been reversed.');
-                          setShowTransactionDetail(false);
-                          setSelectedTransaction(null);
-                          // Refresh customer ledger
-                          await fetchCustomerLedger();
-                        } else {
-                          const errorData = await response.json();
-                          alert(`Failed to undo transaction: ${errorData.error || 'Unknown error'}`);
-                        }
-                      } catch (err) {
-                        console.error('Error undoing transaction:', err);
-                        alert('Failed to undo transaction. Please try again.');
-                      } finally {
-                        setUndoingTransaction(false);
-                      }
-                    }}
-                    disabled={undoingTransaction}
-                    title={countdown || undefined}
-                    className="flex items-center gap-2 hover:bg-red-50 hover:border-red-300 hover:text-red-600"
-                  >
-                    <ArrowPathIcon className="w-4 h-4" />
-                    {undoingTransaction ? 'Undoing...' : 'Undo Transaction'}
-                  </Button>
+                            if (response.ok) {
+                              alert('Transaction successfully undone. All changes have been reversed.');
+                              setShowTransactionDetail(false);
+                              setSelectedTransaction(null);
+                              // Refresh customer ledger
+                              await fetchCustomerLedger();
+                            } else {
+                              const errorData = await response.json();
+                              alert(`Failed to undo transaction: ${errorData.error || 'Unknown error'}`);
+                            }
+                          } catch (err) {
+                            console.error('Error undoing transaction:', err);
+                            alert('Failed to undo transaction. Please try again.');
+                          } finally {
+                            setUndoingTransaction(false);
+                          }
+                        }}
+                        disabled={undoingTransaction}
+                        title={countdown || undefined}
+                        className="flex items-center gap-2 hover:bg-red-50 hover:border-red-300 hover:text-red-600"
+                      >
+                        <ArrowPathIcon className="w-4 h-4" />
+                        {undoingTransaction ? 'Undoing...' : 'Undo Transaction'}
+                      </Button>
                     );
                   })()}
                   {selectedTransaction.voided && (
