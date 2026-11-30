@@ -26,7 +26,7 @@ import {
     DialogFooter
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { CustomSelect } from '@/components/ui/select-custom';
+import { Select } from '@/components/ui/select';
 import RegionMultiSelect from '@/components/RegionMultiSelect';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -71,6 +71,7 @@ export default function TeamManagementPage() {
     const [isDialogOpen, setIsDialogOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState('');
+    const [fetchError, setFetchError] = useState('');
 
     const [regions, setRegions] = useState<RegionOption[]>([]);
 
@@ -89,14 +90,21 @@ export default function TeamManagementPage() {
 
     const fetchTeamMembers = async () => {
         setIsLoading(true);
+        setFetchError('');
         try {
-            const response = await fetch(`/api/admin/team?search=${search}`);
+            const response = await fetch(`/api/admin/team?search=${encodeURIComponent(search)}`);
             if (response.ok) {
                 const data = await response.json();
-                setTeamMembers(data);
+                setTeamMembers(Array.isArray(data) ? data : []);
+            } else {
+                const errData = await response.json().catch(() => ({}));
+                setFetchError(errData.error || 'Failed to load team members');
+                setTeamMembers([]);
             }
         } catch (error) {
             console.error('Failed to fetch team members', error);
+            setFetchError('Failed to load team members');
+            setTeamMembers([]);
         } finally {
             setIsLoading(false);
         }
@@ -326,16 +334,16 @@ export default function TeamManagementPage() {
 
                             <div className="space-y-1.5">
                                 <Label htmlFor="role" className="text-xs font-medium text-gray-700">Role</Label>
-                                <CustomSelect
+                                <Select
+                                    id="role"
                                     name="role"
                                     value={formData.role}
-                                    onChange={(value) => setFormData(prev => ({ ...prev, role: value as 'ADMIN' | 'DELIVERY_GUY' }))}
-                                    options={[
-                                        { value: 'ADMIN', label: 'Admin (Full Operational Access)' },
-                                        { value: 'DELIVERY_GUY', label: 'Delivery Guy (Customers & Reports Only)' },
-                                    ]}
-                                    buttonClassName="h-9 text-sm bg-gray-50/50 hover:bg-gray-50"
-                                />
+                                    onChange={(e) => setFormData(prev => ({ ...prev, role: e.target.value as 'ADMIN' | 'DELIVERY_GUY' }))}
+                                    className="h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
+                                >
+                                    <option value="ADMIN">Admin (Full Operational Access)</option>
+                                    <option value="DELIVERY_GUY">Delivery Guy (Customers & Reports Only)</option>
+                                </Select>
                                 <p className="text-[11px] text-gray-500 leading-snug">
                                     {formData.role === 'DELIVERY_GUY'
                                         ? 'Delivery Guy is restricted exclusively to the Customers page and transaction report downloads.'
@@ -457,6 +465,12 @@ export default function TeamManagementPage() {
                                         </td>
                                     </tr>
                                 ))
+                            ) : fetchError ? (
+                                <tr>
+                                    <td colSpan={6} className="px-4 py-6 text-center text-red-600">
+                                        {fetchError}
+                                    </td>
+                                </tr>
                             ) : teamMembers.length === 0 ? (
                                 <tr>
                                     <td colSpan={6} className="px-4 py-6 text-center text-gray-500">
@@ -487,13 +501,12 @@ export default function TeamManagementPage() {
                                         <td className="px-4 py-3">
                                             <Badge
                                                 variant={member.role === 'SUPER_ADMIN' ? 'default' : 'secondary'}
-                                                className={`text-xs px-2 py-0.5 ${
-                                                    member.role === 'SUPER_ADMIN'
-                                                        ? 'bg-purple-100 text-purple-700 hover:bg-purple-200'
-                                                        : member.role === 'DELIVERY_GUY'
+                                                className={`text-xs px-2 py-0.5 ${member.role === 'SUPER_ADMIN'
+                                                    ? 'bg-purple-100 text-purple-700 hover:bg-purple-200'
+                                                    : member.role === 'DELIVERY_GUY'
                                                         ? 'bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200'
                                                         : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
-                                                }`}
+                                                    }`}
                                             >
                                                 {member.role.replace('_', ' ')}
                                             </Badge>
@@ -506,11 +519,10 @@ export default function TeamManagementPage() {
                                                     {member.regions.slice(0, 2).map((r) => (
                                                         <span
                                                             key={r.id}
-                                                            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
-                                                                r.isPrimary
-                                                                    ? 'border-blue-200 bg-blue-50 text-blue-700'
-                                                                    : 'border-gray-200 bg-gray-50 text-gray-700'
-                                                            }`}
+                                                            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${r.isPrimary
+                                                                ? 'border-blue-200 bg-blue-50 text-blue-700'
+                                                                : 'border-gray-200 bg-gray-50 text-gray-700'
+                                                                }`}
                                                         >
                                                             {r.isPrimary && <StarIconSolid className="h-2.5 w-2.5 text-amber-500" />}
                                                             <span className="truncate max-w-[80px]">{r.name}</span>
