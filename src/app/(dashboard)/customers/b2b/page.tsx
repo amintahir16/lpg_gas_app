@@ -543,625 +543,625 @@ export default function B2BCustomersPage() {
             <span className="text-sm font-medium text-gray-500 self-center mr-2"><FunnelIcon className="w-4 h-4 inline mr-1" />Filters:</span>
 
             {/* Type Filter */}
-            <div className="flex bg-gray-100 rounded-lg p-1 gap-1">
-              <button
-                onClick={() => setFilterType('ALL')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${filterType === 'ALL' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
-              >All Types</button>
-              <button
-                onClick={() => setFilterType('RESTAURANT')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${filterType === 'RESTAURANT' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
-              >Restaurants</button>
-              <button
-                onClick={() => setFilterType('INDUSTRIAL')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${filterType === 'INDUSTRIAL' ? 'bg-white text-purple-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
-              >Industries</button>
-            </div>
-
-            {/* Status Filter */}
-            <div className="flex bg-gray-100 rounded-lg p-1 gap-1">
-              <button
-                onClick={() => setFilterStatus('ALL')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${filterStatus === 'ALL' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
-              >All Status</button>
-              <button
-                onClick={() => setFilterStatus('ACTIVE')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${filterStatus === 'ACTIVE' ? 'bg-white text-green-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
-              >Active Customers</button>
-              <button
-                onClick={() => setFilterStatus('INACTIVE')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${filterStatus === 'INACTIVE' ? 'bg-white text-red-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
-              >Inactive Customers</button>
-              <button
-                onClick={() => setFilterStatus('STAGNANT')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all flex items-center gap-1 ${filterStatus === 'STAGNANT' ? 'bg-white text-amber-700 shadow-sm font-semibold' : 'text-gray-500 hover:text-gray-900'}`}
-              >
-                <ClockIcon className="w-3.5 h-3.5 text-amber-500" />
-                Unpaid (7d+)
-              </button>
-              <button
-                onClick={() => setFilterStatus('NO_RETURN')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-all flex items-center gap-1 ${filterStatus === 'NO_RETURN' ? 'bg-white text-purple-700 shadow-sm font-semibold' : 'text-gray-500 hover:text-gray-900'}`}
-              >
-                <ClockIcon className="w-3.5 h-3.5 text-purple-500" />
-                No Return (7d+)
-              </button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Error Display */}
-      {error && (
-        <Card className="border-red-200 bg-red-50">
-          <CardContent className="p-4 flex items-center gap-3">
-            <div className="w-6 h-6 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0">
-              <span className="text-red-600 font-bold">!</span>
-            </div>
-            <p className="text-red-700 text-sm">{error}</p>
-            <Button variant="ghost" size="sm" onClick={() => setError(null)} className="ml-auto text-red-700 hover:bg-red-100">Dismiss</Button>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* B2B Customers Table */}
-      <Card className="border shadow-sm bg-white overflow-hidden">
-        <CardHeader className="bg-gray-50/50 border-b">
-          <div className="flex justify-between items-center">
-            <div>
-              <CardTitle className="text-lg font-bold text-gray-900">B2B Customer Database</CardTitle>
-              <CardDescription className="text-gray-500 mt-1">
-                Complete list of all B2B customers with cylinder dues and account receivables
-              </CardDescription>
-            </div>
-            <div className="text-right">
-              <span className="text-xs font-medium text-gray-500">Total Results</span>
-              <p className="text-2xl font-bold text-gray-900 leading-none">{pagination.total}</p>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          {loading && customers.length === 0 ? (
-            <div className="p-4">
-              <TableSkeleton rows={6} cols={7} hasSearch={false} />
-            </div>
-          ) : customers.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 px-4 text-center">
-              <div className="bg-gray-100 p-4 rounded-full mb-4">
-                <UserGroupIcon className="w-8 h-8 text-gray-400" />
+              <div className="flex flex-wrap max-w-full bg-gray-100 rounded-lg p-1 gap-1">
+                <button
+                  onClick={() => setFilterType('ALL')}
+                  className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-all ${filterType === 'ALL' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+                >All Types</button>
+                <button
+                  onClick={() => setFilterType('RESTAURANT')}
+                  className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-all ${filterType === 'RESTAURANT' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+                >Restaurants</button>
+                <button
+                  onClick={() => setFilterType('INDUSTRIAL')}
+                  className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-all ${filterType === 'INDUSTRIAL' ? 'bg-white text-purple-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+                >Industries</button>
               </div>
-              <h3 className="text-lg font-semibold text-gray-900">No Customers Found</h3>
-              <p className="text-gray-500 max-w-sm mt-1 mb-6">
-                We couldn't find any customers matching your current search or filters.
-              </p>
-              <Button variant="outline" onClick={() => {
-                setSearchTerm('');
-                setFilterStatus('ALL');
-                setFilterType('ALL');
-              }}>Clear All Filters</Button>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader className="bg-gray-50">
-                  <TableRow>
-                    <TableHead className="font-semibold text-gray-700 w-[250px]">Customer</TableHead>
 
-                    {/* Dynamic Headers */}
-                    {cylinderTypes.length > 0 && cylinderTypes.map(type => (
-                      <TableHead key={type} className="text-center font-semibold text-gray-700 min-w-[100px]">
-                        {formatCylinderHeader(type)}
-                      </TableHead>
-                    ))}
+              {/* Status Filter */}
+                <div className="flex flex-wrap max-w-full bg-gray-100 rounded-lg p-1 gap-1">
+                  <button
+                    onClick={() => setFilterStatus('ALL')}
+                    className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-all ${filterStatus === 'ALL' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+                  >All Status</button>
+                  <button
+                    onClick={() => setFilterStatus('ACTIVE')}
+                    className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-all ${filterStatus === 'ACTIVE' ? 'bg-white text-green-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+                  >Active Customers</button>
+                  <button
+                    onClick={() => setFilterStatus('INACTIVE')}
+                    className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-all ${filterStatus === 'INACTIVE' ? 'bg-white text-red-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+                  >Inactive Customers</button>
+                  <button
+                    onClick={() => setFilterStatus('STAGNANT')}
+                    className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-all flex items-center gap-1 ${filterStatus === 'STAGNANT' ? 'bg-white text-amber-700 shadow-sm font-semibold' : 'text-gray-500 hover:text-gray-900'}`}
+                  >
+                    <ClockIcon className="w-3.5 h-3.5 shrink-0 text-amber-500" />
+                    Unpaid (7d+)
+                  </button>
+                  <button
+                    onClick={() => setFilterStatus('NO_RETURN')}
+                    className={`px-3 py-1 text-xs font-medium rounded-md whitespace-nowrap transition-all flex items-center gap-1 ${filterStatus === 'NO_RETURN' ? 'bg-white text-purple-700 shadow-sm font-semibold' : 'text-gray-500 hover:text-gray-900'}`}
+                  >
+                    <ClockIcon className="w-3.5 h-3.5 shrink-0 text-purple-500" />
+                    No Return (7d+)
+                  </button>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
 
-                    <TableHead className="font-semibold text-gray-700 text-center min-w-[120px]">Cylinder Due</TableHead>
-                    <TableHead className="font-semibold text-gray-700 text-center min-w-[130px]">Receivables</TableHead>
-                    <TableHead className="font-semibold text-gray-700 text-center w-[100px]">Status</TableHead>
-                    <TableHead className="font-semibold text-gray-700 text-center w-[100px]">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {customers.map((customer) => (
-                    <TableRow
-                      key={customer.id}
-                      className="cursor-pointer hover:bg-blue-50/30 transition-colors group"
-                      onClick={() => router.push(`/customers/b2b/${customer.id}`)}
-                    >
-                      <TableCell>
-                        <div>
-                          <p className="font-semibold text-gray-900 group-hover:text-blue-700 transition-colors">{customer.name}</p>
-                          <p className="text-xs text-gray-500 mt-0.5">ID: {customer.id.slice(-6)}</p>
-                        </div>
-                      </TableCell>
+          {/* Error Display */}
+          {error && (
+            <Card className="border-red-200 bg-red-50">
+              <CardContent className="p-4 flex items-center gap-3">
+                <div className="w-6 h-6 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0">
+                  <span className="text-red-600 font-bold">!</span>
+                </div>
+                <p className="text-red-700 text-sm">{error}</p>
+                <Button variant="ghost" size="sm" onClick={() => setError(null)} className="ml-auto text-red-700 hover:bg-red-100">Dismiss</Button>
+              </CardContent>
+            </Card>
+          )}
 
-                      {/* Dynamic Cylinder Cells */}
-                      {cylinderTypes.length > 0 && cylinderTypes.map(type => {
-                        const count = customer.holdings?.[type] || 0;
-                        return (
-                          <TableCell key={type} className="text-center">
-                            {count > 0 ? (
-                              <Badge variant="secondary" className={`${getCylinderColor(type)} font-bold hover:opacity-80`}>
-                                {count}
-                              </Badge>
-                            ) : (
-                              <span className="text-gray-300">-</span>
-                            )}
+          {/* B2B Customers Table */}
+          <Card className="border shadow-sm bg-white overflow-hidden">
+            <CardHeader className="bg-gray-50/50 border-b">
+              <div className="flex justify-between items-center">
+                <div>
+                  <CardTitle className="text-lg font-bold text-gray-900">B2B Customer Database</CardTitle>
+                  <CardDescription className="text-gray-500 mt-1">
+                    Complete list of all B2B customers with cylinder dues and account receivables
+                  </CardDescription>
+                </div>
+                <div className="text-right">
+                  <span className="text-xs font-medium text-gray-500">Total Results</span>
+                  <p className="text-2xl font-bold text-gray-900 leading-none">{pagination.total}</p>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              {loading && customers.length === 0 ? (
+                <div className="p-4">
+                  <TableSkeleton rows={6} cols={7} hasSearch={false} />
+                </div>
+              ) : customers.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-20 px-4 text-center">
+                  <div className="bg-gray-100 p-4 rounded-full mb-4">
+                    <UserGroupIcon className="w-8 h-8 text-gray-400" />
+                  </div>
+                  <h3 className="text-lg font-semibold text-gray-900">No Customers Found</h3>
+                  <p className="text-gray-500 max-w-sm mt-1 mb-6">
+                    We couldn't find any customers matching your current search or filters.
+                  </p>
+                  <Button variant="outline" onClick={() => {
+                    setSearchTerm('');
+                    setFilterStatus('ALL');
+                    setFilterType('ALL');
+                  }}>Clear All Filters</Button>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader className="bg-gray-50">
+                      <TableRow>
+                        <TableHead className="font-semibold text-gray-700 w-[250px]">Customer</TableHead>
+
+                        {/* Dynamic Headers */}
+                        {cylinderTypes.length > 0 && cylinderTypes.map(type => (
+                          <TableHead key={type} className="text-center font-semibold text-gray-700 min-w-[100px]">
+                            {formatCylinderHeader(type)}
+                          </TableHead>
+                        ))}
+
+                        <TableHead className="font-semibold text-gray-700 text-center min-w-[120px]">Cylinder Due</TableHead>
+                        <TableHead className="font-semibold text-gray-700 text-center min-w-[130px]">Receivables</TableHead>
+                        <TableHead className="font-semibold text-gray-700 text-center w-[100px]">Status</TableHead>
+                        <TableHead className="font-semibold text-gray-700 text-center w-[100px]">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {customers.map((customer) => (
+                        <TableRow
+                          key={customer.id}
+                          className="cursor-pointer hover:bg-blue-50/30 transition-colors group"
+                          onClick={() => router.push(`/customers/b2b/${customer.id}`)}
+                        >
+                          <TableCell>
+                            <div>
+                              <p className="font-semibold text-gray-900 group-hover:text-blue-700 transition-colors">{customer.name}</p>
+                              <p className="text-xs text-gray-500 mt-0.5">ID: {customer.id.slice(-6)}</p>
+                            </div>
                           </TableCell>
-                        );
-                      })}
 
-                      <TableCell className="text-center whitespace-nowrap">
-                        <div className="flex flex-col items-center">
-                          <span className="font-bold text-gray-900">{getTotalCylindersDue(customer)}</span>
-                          {customer.hasStagnantCylinders && (
-                            <span
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200/70 shrink-0 mt-0.5"
-                              title="Cylinders have been out for more than 7 days and none were returned in that time"
-                            >
-                              <ClockIcon className="w-2.5 h-2.5 text-purple-500 shrink-0" />
-                              7d+ No Return
-                            </span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-center whitespace-nowrap">
-                        {/* Net Balance Logic: Negative = Customer Owes (Red), Positive = Credit (Green) */}
-                        <div className="flex flex-col items-center">
-                          <span className={`font-semibold ${-customer.ledgerBalance < 0 ? 'text-red-600' : -customer.ledgerBalance > 0 ? 'text-green-600' : 'text-gray-400'}`}>
-                            {formatCurrency(-customer.ledgerBalance)}
-                          </span>
-                          {customer.isStagnant && (
-                            <span
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70 shrink-0 mt-0.5"
-                              title="Stagnant AR: Customer has owed balance with no reduction in over 7 days"
-                            >
-                              <ClockIcon className="w-2.5 h-2.5 text-amber-500 shrink-0" />
-                              7d+ Unpaid
-                            </span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-center">
-                        <div className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium border ${customer.isActive ? 'bg-green-50 text-green-700 border-green-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${customer.isActive ? 'bg-green-500' : 'bg-gray-400'}`}></span>
-                          {customer.isActive ? 'Active' : 'Inactive'}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-center">
-                        <div className="flex justify-center space-x-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleEditCustomer(customer);
-                            }}
-                            className="h-8 w-8 p-0 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
-                          >
-                            <PencilIcon className="w-4 h-4" />
-                          </Button>
-                          {session?.user?.role === 'SUPER_ADMIN' && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDeleteConfirm(customer.id);
-                              }}
-                              className="h-8 w-8 p-0 text-red-600 hover:text-red-800 hover:bg-red-50"
-                            >
-                              <TrashIcon className="w-4 h-4" />
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
+                          {/* Dynamic Cylinder Cells */}
+                          {cylinderTypes.length > 0 && cylinderTypes.map(type => {
+                            const count = customer.holdings?.[type] || 0;
+                            return (
+                              <TableCell key={type} className="text-center">
+                                {count > 0 ? (
+                                  <Badge variant="secondary" className={`${getCylinderColor(type)} font-bold hover:opacity-80`}>
+                                    {count}
+                                  </Badge>
+                                ) : (
+                                  <span className="text-gray-300">-</span>
+                                )}
+                              </TableCell>
+                            );
+                          })}
 
-          {/* Pagination */}
-          {customers.length > 0 && pagination.pages > 1 && (
-            <div className="flex items-center justify-between p-4 border-t border-gray-100 bg-gray-50/50">
-              <p className="text-xs text-gray-500">
-                Showing {((pagination.page - 1) * pagination.limit) + 1} to{' '}
-                {Math.min(pagination.page * pagination.limit, pagination.total)} of{' '}
-                {pagination.total} entries
-              </p>
-              <div className="flex space-x-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={pagination.page === 1}
-                  onClick={() => setPagination(prev => ({ ...prev, page: prev.page - 1 }))}
-                  className="h-8 text-xs"
-                >
-                  Previous
-                </Button>
-                <div className="flex items-center space-x-1">
-                  {[...Array(Math.min(5, pagination.pages))].map((_, i) => {
-                    // Simple pagination logic for display
-                    const p = i + 1;
-                    return (
-                      <button
-                        key={p}
-                        onClick={() => setPagination(prev => ({ ...prev, page: p }))}
-                        className={`w-8 h-8 flex items-center justify-center rounded-md text-xs font-medium transition-colors ${pagination.page === p ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-200'}`}
-                      >
-                        {p}
-                      </button>
-                    )
-                  })}
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={pagination.page === pagination.pages}
-                  onClick={() => setPagination(prev => ({ ...prev, page: prev.page + 1 }))}
-                  className="h-8 text-xs"
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Keeping Modals Logic Same ... (Hidden for brevity in this full replacement but logic remains) */}
-      {/* Add B2B Customer Modal */}
-      {showAddForm && (
-        <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
-          <div className="relative mx-auto p-0 border w-full max-w-2xl shadow-2xl rounded-xl bg-white animate-in zoom-in-95 duration-200">
-            <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center rounded-t-xl">
-              <div>
-                <h3 className="text-lg font-bold text-gray-900">Add New B2B Customer</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Enter key business details below</p>
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => setShowAddForm(false)} className="h-8 w-8 p-0 rounded-full">
-                <span className="sr-only">Close</span>
-                <span className="text-xl">×</span>
-              </Button>
-            </div>
-            <div className="p-6">
-              <form className="space-y-5" onSubmit={(e) => {
-                e.preventDefault();
-                const formData = new FormData(e.currentTarget);
-                handleAddCustomer({
-                  name: formData.get('name'),
-                  contactPerson: formData.get('contactPerson'),
-                  email: formData.get('email'),
-                  phone: formData.get('phone'),
-                  address: formData.get('address'),
-                  creditLimit: formData.get('creditLimit'),
-                  paymentTermsDays: formData.get('paymentTermsDays'),
-                  notes: formData.get('notes'),
-                  customerType: formData.get('customerType'),
-                  marginCategoryId: formData.get('marginCategoryId')
-                });
-              }}>
-                <div className="grid grid-cols-12 gap-x-4 gap-y-4">
-                  {/* Row 1: Name & Type */}
-                  <div className="col-span-8">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Company Name</label>
-                    <Input name="name" type="text" placeholder="e.g. Acme Industries" required className="h-9" />
-                  </div>
-                  <div className="col-span-4">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Type</label>
-                    <CustomSelect
-                      name="customerType"
-                      required
-                      placeholder="Select Type"
-                      options={[
-                        { value: 'INDUSTRIAL', label: 'Industrial' },
-                        { value: 'RESTAURANT', label: 'Restaurant' }
-                      ]}
-                      className="h-9"
-                    />
-                  </div>
-
-                  {/* Row 2: Contact & Phone */}
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Contact Person</label>
-                    <Input name="contactPerson" type="text" required className="h-9" />
-                  </div>
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Phone</label>
-                    <Input name="phone" type="tel" required className="h-9" />
-                  </div>
-
-                  {/* Row 3: Address & Email */}
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Address</label>
-                    <Input name="address" type="text" className="h-9" />
-                  </div>
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Email</label>
-                    <Input name="email" type="email" className="h-9" />
-                  </div>
-
-                  {/* Row 4: Margin, Credit, Terms */}
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Margin Category *</label>
-                    <CustomSelect
-                      name="marginCategoryId"
-                      required
-                      disabled={loadingCategories}
-                      placeholder={loadingCategories ? "Loading..." : "Select Category"}
-                      options={marginCategories.map(c => ({ value: c.id, label: c.name }))}
-                      className="h-9"
-                      value={undefined} // Controlled not strictly needed for Add from, name attribute handles it
-                    />
-                  </div>
-                  <div className="col-span-3">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Credit Limit</label>
-                    <Input name="creditLimit" type="number" step="0.01" defaultValue="0" className="h-9" />
-                  </div>
-                  <div className="col-span-3">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Terms (Days)</label>
-                    <Input name="paymentTermsDays" type="number" defaultValue="30" className="h-9" />
-                  </div>
-
-                  {/* Row 5: Notes */}
-                  <div className="col-span-12">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Notes</label>
-                    <Input name="notes" type="text" className="h-9" placeholder="Optional notes..." />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-3 pt-2 mt-2">
-                  <Button type="button" variant="ghost" onClick={() => setShowAddForm(false)}>Cancel</Button>
-                  <Button type="submit" className="bg-blue-600 px-6">Add Customer</Button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Customer Modal */}
-      {showEditForm && editingCustomer && (
-        <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
-          <div className="relative mx-auto p-0 border w-full max-w-2xl shadow-2xl rounded-xl bg-white animate-in zoom-in-95 duration-200">
-            <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center rounded-t-xl">
-              <div>
-                <h3 className="text-lg font-bold text-gray-900">Edit B2B Customer</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Update business details below</p>
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => setShowEditForm(false)} className="h-8 w-8 p-0 rounded-full">
-                <span className="sr-only">Close</span>
-                <span className="text-xl">×</span>
-              </Button>
-            </div>
-            <div className="p-6">
-              {editError && (
-                <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-center justify-between">
-                  <span>{editError}</span>
-                  <button type="button" onClick={() => setEditError(null)} className="text-red-500 hover:text-red-700 font-bold ml-2">×</button>
+                          <TableCell className="text-center whitespace-nowrap">
+                            <div className="flex flex-col items-center">
+                              <span className="font-bold text-gray-900">{getTotalCylindersDue(customer)}</span>
+                              {customer.hasStagnantCylinders && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200/70 shrink-0 mt-0.5"
+                                  title="Cylinders have been out for more than 7 days and none were returned in that time"
+                                >
+                                  <ClockIcon className="w-2.5 h-2.5 text-purple-500 shrink-0" />
+                                  7d+ No Return
+                                </span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-center whitespace-nowrap">
+                            {/* Net Balance Logic: Negative = Customer Owes (Red), Positive = Credit (Green) */}
+                            <div className="flex flex-col items-center">
+                              <span className={`font-semibold ${-customer.ledgerBalance < 0 ? 'text-red-600' : -customer.ledgerBalance > 0 ? 'text-green-600' : 'text-gray-400'}`}>
+                                {formatCurrency(-customer.ledgerBalance)}
+                              </span>
+                              {customer.isStagnant && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70 shrink-0 mt-0.5"
+                                  title="Stagnant AR: Customer has owed balance with no reduction in over 7 days"
+                                >
+                                  <ClockIcon className="w-2.5 h-2.5 text-amber-500 shrink-0" />
+                                  7d+ Unpaid
+                                </span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-center">
+                            <div className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium border ${customer.isActive ? 'bg-green-50 text-green-700 border-green-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
+                              <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${customer.isActive ? 'bg-green-500' : 'bg-gray-400'}`}></span>
+                              {customer.isActive ? 'Active' : 'Inactive'}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-center">
+                            <div className="flex justify-center space-x-1">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleEditCustomer(customer);
+                                }}
+                                className="h-8 w-8 p-0 text-blue-600 hover:text-blue-800 hover:bg-blue-50"
+                              >
+                                <PencilIcon className="w-4 h-4" />
+                              </Button>
+                              {session?.user?.role === 'SUPER_ADMIN' && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setDeleteConfirm(customer.id);
+                                  }}
+                                  className="h-8 w-8 p-0 text-red-600 hover:text-red-800 hover:bg-red-50"
+                                >
+                                  <TrashIcon className="w-4 h-4" />
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
                 </div>
               )}
-              <form className="space-y-5" onSubmit={(e) => {
-                e.preventDefault();
-                const formData = new FormData(e.currentTarget);
-                handleUpdateCustomer({
-                  name: formData.get('name'),
-                  contactPerson: formData.get('contactPerson'),
-                  email: formData.get('email'),
-                  phone: formData.get('phone'),
-                  address: formData.get('address'),
-                  creditLimit: formData.get('creditLimit'),
-                  paymentTermsDays: formData.get('paymentTermsDays'),
-                  notes: formData.get('notes'),
-                  customerType: formData.get('customerType'),
-                  isActive: formData.get('isActive') === 'true',
-                  marginCategoryId: formData.get('marginCategoryId')
-                });
-              }}>
-                <div className="grid grid-cols-12 gap-x-4 gap-y-4">
-                  {/* Row 1: Name & Type */}
-                  <div className="col-span-8">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Company Name</label>
-                    <Input name="name" type="text" defaultValue={editingCustomer.name} required className="h-9" />
-                  </div>
-                  <div className="col-span-4">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Type</label>
-                    <CustomSelect
-                      name="customerType"
-                      required
-                      value={getCustomerTypeFromNotes(editingCustomer.notes) || 'INDUSTRIAL'}
-                      // Update notes when type changes to reflect in state
-                      onChange={(val) => setEditingCustomer(prev => prev ? { ...prev, notes: (prev.notes || '').replace(/Customer Type: \w+/, `Customer Type: ${val}`) } : null)}
-                      options={[
-                        { value: 'INDUSTRIAL', label: 'Industrial' },
-                        { value: 'RESTAURANT', label: 'Restaurant' }
-                      ]}
-                      className="h-9"
-                    />
-                  </div>
 
-                  {/* Row 2: Contact & Phone */}
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Contact Person</label>
-                    <Input name="contactPerson" type="text" defaultValue={editingCustomer.contactPerson} required className="h-9" />
-                  </div>
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Phone</label>
-                    <Input name="phone" type="tel" defaultValue={editingCustomer.phone} required className="h-9" />
-                  </div>
-
-                  {/* Row 3: Address & Email */}
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Address</label>
-                    <Input name="address" type="text" defaultValue={editingCustomer.address || ''} className="h-9" />
-                  </div>
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Email</label>
-                    <Input name="email" type="email" defaultValue={editingCustomer.email || ''} className="h-9" />
-                  </div>
-
-                  {/* Row 4: Status */}
-                  <div className="col-span-12">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Status</label>
-                    <CustomSelect
-                      name="isActive"
-                      required
-                      value={String(editingCustomer.isActive)}
-                      onChange={(val) => setEditingCustomer(prev => prev ? { ...prev, isActive: val === 'true' } : null)}
-                      options={[
-                        { value: 'true', label: 'Active' },
-                        { value: 'false', label: 'Inactive' }
-                      ]}
-                      className="h-9"
-                    />
-                  </div>
-
-                  {/* Row 4: Margin, Credit, Terms */}
-                  <div className="col-span-6">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Margin Category</label>
-                    <CustomSelect
-                      name="marginCategoryId"
-                      required
-                      disabled={loadingCategories}
-                      value={editingCustomer.marginCategoryId || ""}
-                      onChange={(val) => setEditingCustomer(prev => prev ? { ...prev, marginCategoryId: val } : null)}
-                      options={marginCategories.map(c => ({ value: c.id, label: c.name }))}
-                      className="h-9"
-                    />
-                  </div>
-                  <div className="col-span-3">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Credit Limit</label>
-                    <Input name="creditLimit" type="number" step="0.01" defaultValue={editingCustomer.creditLimit || 0} className="h-9" />
-                  </div>
-                  <div className="col-span-3">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Terms (Days)</label>
-                    <Input name="paymentTermsDays" type="number" defaultValue={editingCustomer.paymentTermsDays || 30} className="h-9" />
-                  </div>
-
-                  {/* Row 5: Notes */}
-                  <div className="col-span-12">
-                    <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Notes</label>
-                    <Input name="notes" type="text" defaultValue={getCleanNotes(editingCustomer.notes) || ''} className="h-9" placeholder="Optional notes..." />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-3 pt-2 mt-2">
-                  <Button type="button" variant="ghost" onClick={() => setShowEditForm(false)} disabled={isLoading}>Cancel</Button>
-                  <Button type="submit" className="bg-blue-600 px-6" disabled={isLoading}>
-                    {isLoading ? 'Updating...' : 'Update Customer'}
-                  </Button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Confirmation Logic (Alert) */}
-      {deleteConfirm && (
-        <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95">
-            {(() => {
-              const target = customers.find(c => c.id === deleteConfirm);
-              const cylindersHeld = target ? getTotalCylindersDue(target) : 0;
-              const netBalance = target ? -(target.ledgerBalance) : 0;
-              // Settled = rounds to Rs 0 (sub-rupee residue from buyback/percentage
-              // math is ignored, matching the displayed whole-rupee balance).
-              const hasOutstandingBalance = Math.abs(netBalance) >= 0.5;
-              const hasCylinderHoldings = cylindersHeld > 0;
-              // A customer can only be deleted when fully settled: zero net
-              // balance AND no cylinders held. Otherwise we block here so the
-              // user never even types the name (server enforces this too).
-              const blocked = hasOutstandingBalance || hasCylinderHoldings;
-
-              if (blocked) {
-                return (
-                  <div className="p-6 text-center">
-                    <div className="w-12 h-12 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                      <ExclamationTriangleIcon className="w-6 h-6 text-amber-600" />
-                    </div>
-                    <h3 className="text-lg font-bold text-gray-900 mb-2">Can&apos;t archive {target?.name}</h3>
-                    <p className="text-gray-500 text-sm mb-4">
-                      This customer&apos;s account isn&apos;t settled. Archiving is only allowed when the balance is zero and no cylinders are held.
-                    </p>
-
-                    <div className="mb-5 p-3 rounded-md bg-amber-50 border border-amber-200 text-left space-y-2">
-                      {hasOutstandingBalance && (
-                        <div className="flex items-center justify-between text-sm">
-                          <span className="text-gray-700">Net balance</span>
-                          <span className={`font-semibold ${netBalance < 0 ? 'text-red-600' : 'text-green-600'}`}>
-                            {formatCurrency(netBalance)} {netBalance < 0 ? '(owes you)' : '(credit)'}
-                          </span>
-                        </div>
-                      )}
-                      {hasCylinderHoldings && (
-                        <div className="flex items-center justify-between text-sm">
-                          <span className="text-gray-700">Cylinders held</span>
-                          <span className="font-semibold text-red-600">{cylindersHeld}</span>
-                        </div>
-                      )}
-                      <p className="text-xs text-amber-700 pt-1 border-t border-amber-200">
-                        Settle the balance to zero and collect all cylinders, then you can archive this customer.
-                      </p>
-                    </div>
-
-                    <div className="flex justify-center gap-3">
-                      <Button variant="outline" onClick={() => { setDeleteConfirm(null); setDeleteConfirmationName(''); setDeleteError(null); }}>Close</Button>
-                    </div>
-                  </div>
-                );
-              }
-
-              return (
-                <div className="p-6 text-center">
-                  <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <TrashIcon className="w-6 h-6 text-red-600" />
-                  </div>
-                  <h3 className="text-lg font-bold text-gray-900 mb-2">Archive Customer?</h3>
-                  <p className="text-gray-500 text-sm mb-6">
-                    To confirm, type the customer name: <span className="font-bold text-gray-900">{target?.name}</span>.
-                    <br /><span className="text-amber-600 text-xs mt-2 block">The customer will be hidden from the active list. Sales, payments, and wallet history are kept.</span>
+              {/* Pagination */}
+              {customers.length > 0 && pagination.pages > 1 && (
+                <div className="flex items-center justify-between p-4 border-t border-gray-100 bg-gray-50/50">
+                  <p className="text-xs text-gray-500">
+                    Showing {((pagination.page - 1) * pagination.limit) + 1} to{' '}
+                    {Math.min(pagination.page * pagination.limit, pagination.total)} of{' '}
+                    {pagination.total} entries
                   </p>
-
-                  <Input
-                    placeholder="Type customer name..."
-                    value={deleteConfirmationName}
-                    onChange={(e) => {
-                      setDeleteConfirmationName(e.target.value);
-                      setDeleteError(null); // Clear error on typing
-                    }}
-                    className={`mb-4 ${deleteError ? 'border-red-500 focus:ring-red-500' : ''}`}
-                  />
-
-                  {deleteError && (
-                    <div className="mb-4 p-3 rounded-md bg-red-50 border border-red-200 text-left animate-in fade-in-50">
-                      <div className="flex gap-2">
-                        <TrashIcon className="h-5 w-5 text-red-600 shrink-0" />
-                        <p className="text-sm text-red-700 font-medium">{deleteError}</p>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex justify-center gap-3">
-                    <Button variant="outline" onClick={() => { setDeleteConfirm(null); setDeleteConfirmationName(''); setDeleteError(null); }}>Cancel</Button>
+                  <div className="flex space-x-2">
                     <Button
-                      variant="destructive"
-                      onClick={() => handleDeleteCustomer(deleteConfirm)}
-                      disabled={isLoading || deleteConfirmationName !== target?.name}
+                      variant="outline"
+                      size="sm"
+                      disabled={pagination.page === 1}
+                      onClick={() => setPagination(prev => ({ ...prev, page: prev.page - 1 }))}
+                      className="h-8 text-xs"
                     >
-                      {isLoading ? 'Archiving...' : 'Archive Customer'}
+                      Previous
+                    </Button>
+                    <div className="flex items-center space-x-1">
+                      {[...Array(Math.min(5, pagination.pages))].map((_, i) => {
+                        // Simple pagination logic for display
+                        const p = i + 1;
+                        return (
+                          <button
+                            key={p}
+                            onClick={() => setPagination(prev => ({ ...prev, page: p }))}
+                            className={`w-8 h-8 flex items-center justify-center rounded-md text-xs font-medium transition-colors ${pagination.page === p ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-200'}`}
+                          >
+                            {p}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={pagination.page === pagination.pages}
+                      onClick={() => setPagination(prev => ({ ...prev, page: prev.page + 1 }))}
+                      className="h-8 text-xs"
+                    >
+                      Next
                     </Button>
                   </div>
                 </div>
-              );
-            })()}
-          </div>
-        </div>
-      )}
+              )}
+            </CardContent>
+          </Card>
 
-    </div>
-  );
+          {/* Keeping Modals Logic Same ... (Hidden for brevity in this full replacement but logic remains) */}
+          {/* Add B2B Customer Modal */}
+          {showAddForm && (
+            <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+              <div className="relative mx-auto p-0 border w-full max-w-2xl shadow-2xl rounded-xl bg-white animate-in zoom-in-95 duration-200">
+                <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center rounded-t-xl">
+                  <div>
+                    <h3 className="text-lg font-bold text-gray-900">Add New B2B Customer</h3>
+                    <p className="text-xs text-gray-500 mt-0.5">Enter key business details below</p>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => setShowAddForm(false)} className="h-8 w-8 p-0 rounded-full">
+                    <span className="sr-only">Close</span>
+                    <span className="text-xl">×</span>
+                  </Button>
+                </div>
+                <div className="p-6">
+                  <form className="space-y-5" onSubmit={(e) => {
+                    e.preventDefault();
+                    const formData = new FormData(e.currentTarget);
+                    handleAddCustomer({
+                      name: formData.get('name'),
+                      contactPerson: formData.get('contactPerson'),
+                      email: formData.get('email'),
+                      phone: formData.get('phone'),
+                      address: formData.get('address'),
+                      creditLimit: formData.get('creditLimit'),
+                      paymentTermsDays: formData.get('paymentTermsDays'),
+                      notes: formData.get('notes'),
+                      customerType: formData.get('customerType'),
+                      marginCategoryId: formData.get('marginCategoryId')
+                    });
+                  }}>
+                    <div className="grid grid-cols-12 gap-x-4 gap-y-4">
+                      {/* Row 1: Name & Type */}
+                      <div className="col-span-8">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Company Name</label>
+                        <Input name="name" type="text" placeholder="e.g. Acme Industries" required className="h-9" />
+                      </div>
+                      <div className="col-span-4">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Type</label>
+                        <CustomSelect
+                          name="customerType"
+                          required
+                          placeholder="Select Type"
+                          options={[
+                            { value: 'INDUSTRIAL', label: 'Industrial' },
+                            { value: 'RESTAURANT', label: 'Restaurant' }
+                          ]}
+                          className="h-9"
+                        />
+                      </div>
+
+                      {/* Row 2: Contact & Phone */}
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Contact Person</label>
+                        <Input name="contactPerson" type="text" required className="h-9" />
+                      </div>
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Phone</label>
+                        <Input name="phone" type="tel" required className="h-9" />
+                      </div>
+
+                      {/* Row 3: Address & Email */}
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Address</label>
+                        <Input name="address" type="text" className="h-9" />
+                      </div>
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Email</label>
+                        <Input name="email" type="email" className="h-9" />
+                      </div>
+
+                      {/* Row 4: Margin, Credit, Terms */}
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Margin Category *</label>
+                        <CustomSelect
+                          name="marginCategoryId"
+                          required
+                          disabled={loadingCategories}
+                          placeholder={loadingCategories ? "Loading..." : "Select Category"}
+                          options={marginCategories.map(c => ({ value: c.id, label: c.name }))}
+                          className="h-9"
+                          value={undefined} // Controlled not strictly needed for Add from, name attribute handles it
+                        />
+                      </div>
+                      <div className="col-span-3">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Credit Limit</label>
+                        <Input name="creditLimit" type="number" step="0.01" defaultValue="0" className="h-9" />
+                      </div>
+                      <div className="col-span-3">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Terms (Days)</label>
+                        <Input name="paymentTermsDays" type="number" defaultValue="30" className="h-9" />
+                      </div>
+
+                      {/* Row 5: Notes */}
+                      <div className="col-span-12">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Notes</label>
+                        <Input name="notes" type="text" className="h-9" placeholder="Optional notes..." />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-3 pt-2 mt-2">
+                      <Button type="button" variant="ghost" onClick={() => setShowAddForm(false)}>Cancel</Button>
+                      <Button type="submit" className="bg-blue-600 px-6">Add Customer</Button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Edit Customer Modal */}
+          {showEditForm && editingCustomer && (
+            <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+              <div className="relative mx-auto p-0 border w-full max-w-2xl shadow-2xl rounded-xl bg-white animate-in zoom-in-95 duration-200">
+                <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50 flex justify-between items-center rounded-t-xl">
+                  <div>
+                    <h3 className="text-lg font-bold text-gray-900">Edit B2B Customer</h3>
+                    <p className="text-xs text-gray-500 mt-0.5">Update business details below</p>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => setShowEditForm(false)} className="h-8 w-8 p-0 rounded-full">
+                    <span className="sr-only">Close</span>
+                    <span className="text-xl">×</span>
+                  </Button>
+                </div>
+                <div className="p-6">
+                  {editError && (
+                    <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-center justify-between">
+                      <span>{editError}</span>
+                      <button type="button" onClick={() => setEditError(null)} className="text-red-500 hover:text-red-700 font-bold ml-2">×</button>
+                    </div>
+                  )}
+                  <form className="space-y-5" onSubmit={(e) => {
+                    e.preventDefault();
+                    const formData = new FormData(e.currentTarget);
+                    handleUpdateCustomer({
+                      name: formData.get('name'),
+                      contactPerson: formData.get('contactPerson'),
+                      email: formData.get('email'),
+                      phone: formData.get('phone'),
+                      address: formData.get('address'),
+                      creditLimit: formData.get('creditLimit'),
+                      paymentTermsDays: formData.get('paymentTermsDays'),
+                      notes: formData.get('notes'),
+                      customerType: formData.get('customerType'),
+                      isActive: formData.get('isActive') === 'true',
+                      marginCategoryId: formData.get('marginCategoryId')
+                    });
+                  }}>
+                    <div className="grid grid-cols-12 gap-x-4 gap-y-4">
+                      {/* Row 1: Name & Type */}
+                      <div className="col-span-8">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Company Name</label>
+                        <Input name="name" type="text" defaultValue={editingCustomer.name} required className="h-9" />
+                      </div>
+                      <div className="col-span-4">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Type</label>
+                        <CustomSelect
+                          name="customerType"
+                          required
+                          value={getCustomerTypeFromNotes(editingCustomer.notes) || 'INDUSTRIAL'}
+                          // Update notes when type changes to reflect in state
+                          onChange={(val) => setEditingCustomer(prev => prev ? { ...prev, notes: (prev.notes || '').replace(/Customer Type: \w+/, `Customer Type: ${val}`) } : null)}
+                          options={[
+                            { value: 'INDUSTRIAL', label: 'Industrial' },
+                            { value: 'RESTAURANT', label: 'Restaurant' }
+                          ]}
+                          className="h-9"
+                        />
+                      </div>
+
+                      {/* Row 2: Contact & Phone */}
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Contact Person</label>
+                        <Input name="contactPerson" type="text" defaultValue={editingCustomer.contactPerson} required className="h-9" />
+                      </div>
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Phone</label>
+                        <Input name="phone" type="tel" defaultValue={editingCustomer.phone} required className="h-9" />
+                      </div>
+
+                      {/* Row 3: Address & Email */}
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Address</label>
+                        <Input name="address" type="text" defaultValue={editingCustomer.address || ''} className="h-9" />
+                      </div>
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Email</label>
+                        <Input name="email" type="email" defaultValue={editingCustomer.email || ''} className="h-9" />
+                      </div>
+
+                      {/* Row 4: Status */}
+                      <div className="col-span-12">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Status</label>
+                        <CustomSelect
+                          name="isActive"
+                          required
+                          value={String(editingCustomer.isActive)}
+                          onChange={(val) => setEditingCustomer(prev => prev ? { ...prev, isActive: val === 'true' } : null)}
+                          options={[
+                            { value: 'true', label: 'Active' },
+                            { value: 'false', label: 'Inactive' }
+                          ]}
+                          className="h-9"
+                        />
+                      </div>
+
+                      {/* Row 4: Margin, Credit, Terms */}
+                      <div className="col-span-6">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Margin Category</label>
+                        <CustomSelect
+                          name="marginCategoryId"
+                          required
+                          disabled={loadingCategories}
+                          value={editingCustomer.marginCategoryId || ""}
+                          onChange={(val) => setEditingCustomer(prev => prev ? { ...prev, marginCategoryId: val } : null)}
+                          options={marginCategories.map(c => ({ value: c.id, label: c.name }))}
+                          className="h-9"
+                        />
+                      </div>
+                      <div className="col-span-3">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Credit Limit</label>
+                        <Input name="creditLimit" type="number" step="0.01" defaultValue={editingCustomer.creditLimit || 0} className="h-9" />
+                      </div>
+                      <div className="col-span-3">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Terms (Days)</label>
+                        <Input name="paymentTermsDays" type="number" defaultValue={editingCustomer.paymentTermsDays || 30} className="h-9" />
+                      </div>
+
+                      {/* Row 5: Notes */}
+                      <div className="col-span-12">
+                        <label className="block text-xs font-bold uppercase text-gray-500 mb-1">Notes</label>
+                        <Input name="notes" type="text" defaultValue={getCleanNotes(editingCustomer.notes) || ''} className="h-9" placeholder="Optional notes..." />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-3 pt-2 mt-2">
+                      <Button type="button" variant="ghost" onClick={() => setShowEditForm(false)} disabled={isLoading}>Cancel</Button>
+                      <Button type="submit" className="bg-blue-600 px-6" disabled={isLoading}>
+                        {isLoading ? 'Updating...' : 'Update Customer'}
+                      </Button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Delete Confirmation Logic (Alert) */}
+          {deleteConfirm && (
+            <div className="fixed inset-0 bg-gray-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+              <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden animate-in zoom-in-95">
+                {(() => {
+                  const target = customers.find(c => c.id === deleteConfirm);
+                  const cylindersHeld = target ? getTotalCylindersDue(target) : 0;
+                  const netBalance = target ? -(target.ledgerBalance) : 0;
+                  // Settled = rounds to Rs 0 (sub-rupee residue from buyback/percentage
+                  // math is ignored, matching the displayed whole-rupee balance).
+                  const hasOutstandingBalance = Math.abs(netBalance) >= 0.5;
+                  const hasCylinderHoldings = cylindersHeld > 0;
+                  // A customer can only be deleted when fully settled: zero net
+                  // balance AND no cylinders held. Otherwise we block here so the
+                  // user never even types the name (server enforces this too).
+                  const blocked = hasOutstandingBalance || hasCylinderHoldings;
+
+                  if (blocked) {
+                    return (
+                      <div className="p-6 text-center">
+                        <div className="w-12 h-12 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                          <ExclamationTriangleIcon className="w-6 h-6 text-amber-600" />
+                        </div>
+                        <h3 className="text-lg font-bold text-gray-900 mb-2">Can&apos;t archive {target?.name}</h3>
+                        <p className="text-gray-500 text-sm mb-4">
+                          This customer&apos;s account isn&apos;t settled. Archiving is only allowed when the balance is zero and no cylinders are held.
+                        </p>
+
+                        <div className="mb-5 p-3 rounded-md bg-amber-50 border border-amber-200 text-left space-y-2">
+                          {hasOutstandingBalance && (
+                            <div className="flex items-center justify-between text-sm">
+                              <span className="text-gray-700">Net balance</span>
+                              <span className={`font-semibold ${netBalance < 0 ? 'text-red-600' : 'text-green-600'}`}>
+                                {formatCurrency(netBalance)} {netBalance < 0 ? '(owes you)' : '(credit)'}
+                              </span>
+                            </div>
+                          )}
+                          {hasCylinderHoldings && (
+                            <div className="flex items-center justify-between text-sm">
+                              <span className="text-gray-700">Cylinders held</span>
+                              <span className="font-semibold text-red-600">{cylindersHeld}</span>
+                            </div>
+                          )}
+                          <p className="text-xs text-amber-700 pt-1 border-t border-amber-200">
+                            Settle the balance to zero and collect all cylinders, then you can archive this customer.
+                          </p>
+                        </div>
+
+                        <div className="flex justify-center gap-3">
+                          <Button variant="outline" onClick={() => { setDeleteConfirm(null); setDeleteConfirmationName(''); setDeleteError(null); }}>Close</Button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="p-6 text-center">
+                      <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <TrashIcon className="w-6 h-6 text-red-600" />
+                      </div>
+                      <h3 className="text-lg font-bold text-gray-900 mb-2">Archive Customer?</h3>
+                      <p className="text-gray-500 text-sm mb-6">
+                        To confirm, type the customer name: <span className="font-bold text-gray-900">{target?.name}</span>.
+                        <br /><span className="text-amber-600 text-xs mt-2 block">The customer will be hidden from the active list. Sales, payments, and wallet history are kept.</span>
+                      </p>
+
+                      <Input
+                        placeholder="Type customer name..."
+                        value={deleteConfirmationName}
+                        onChange={(e) => {
+                          setDeleteConfirmationName(e.target.value);
+                          setDeleteError(null); // Clear error on typing
+                        }}
+                        className={`mb-4 ${deleteError ? 'border-red-500 focus:ring-red-500' : ''}`}
+                      />
+
+                      {deleteError && (
+                        <div className="mb-4 p-3 rounded-md bg-red-50 border border-red-200 text-left animate-in fade-in-50">
+                          <div className="flex gap-2">
+                            <TrashIcon className="h-5 w-5 text-red-600 shrink-0" />
+                            <p className="text-sm text-red-700 font-medium">{deleteError}</p>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex justify-center gap-3">
+                        <Button variant="outline" onClick={() => { setDeleteConfirm(null); setDeleteConfirmationName(''); setDeleteError(null); }}>Cancel</Button>
+                        <Button
+                          variant="destructive"
+                          onClick={() => handleDeleteCustomer(deleteConfirm)}
+                          disabled={isLoading || deleteConfirmationName !== target?.name}
+                        >
+                          {isLoading ? 'Archiving...' : 'Archive Customer'}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
+        </div>
+        );
 
 
 }

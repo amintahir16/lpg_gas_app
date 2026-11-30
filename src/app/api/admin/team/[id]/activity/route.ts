@@ -17,6 +17,7 @@ export async function GET(
 
         const { id } = await params;
         const activeRegionId = getActiveRegionId(request);
+        const loadAll = new URL(request.url).searchParams.get('all') === 'true';
 
         const activityLogs = await prisma.activityLog.findMany({
             where: {
@@ -24,13 +25,18 @@ export async function GET(
                 ...(activeRegionId ? { regionId: activeRegionId } : {}),
             },
             orderBy: { createdAt: 'desc' },
-            take: 50,
-            include: {
-                region: {
-                    select: { id: true, name: true, code: true },
+                ...(loadAll ? {} : { take: 50 }),
+                select: {
+                    id: true,
+                    action: true,
+                    details: true,
+                    link: true,
+                    createdAt: true,
+                    region: {
+                        select: { id: true, name: true, code: true },
+                    },
                 },
-            },
-        });
+            });
 
         return NextResponse.json(activityLogs);
 

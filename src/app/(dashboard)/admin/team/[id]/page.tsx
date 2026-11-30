@@ -204,6 +204,8 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
     const [deleteConfirmationName, setDeleteConfirmationName] = useState('');
     const [regionOptions, setRegionOptions] = useState<RegionOption[]>([]);
     const [activityLogExpanded, setActivityLogExpanded] = useState(false);
+    const [hasLoadedAllActivity, setHasLoadedAllActivity] = useState(false);
+    const [isLoadingAllActivity, setIsLoadingAllActivity] = useState(false);
     const profileCardRef = useRef<HTMLDivElement | null>(null);
     const [profileCardHeight, setProfileCardHeight] = useState<number | null>(null);
 
@@ -259,6 +261,7 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
             if (logsRes.ok) {
                 const logs = await logsRes.json();
                 setActivityLogs(logs);
+                setHasLoadedAllActivity(false);
             }
 
             if (salaryRes.ok) {
@@ -288,6 +291,29 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
             }
         })();
     }, []);
+
+    const handleToggleActivityLog = async () => {
+        const nextExpanded = !activityLogExpanded;
+        setActivityLogExpanded(nextExpanded);
+
+        if (nextExpanded && !hasLoadedAllActivity && !isLoadingAllActivity) {
+            setIsLoadingAllActivity(true);
+            try {
+                const res = await fetch(`/api/admin/team/${id}/activity?all=true`);
+                if (res.ok) {
+                    const allLogs = await res.json();
+                    if (Array.isArray(allLogs)) {
+                        setActivityLogs(allLogs);
+                        setHasLoadedAllActivity(true);
+                    }
+                }
+            } catch (err) {
+                console.error('Failed to load full activity log', err);
+            } finally {
+                setIsLoadingAllActivity(false);
+            }
+        }
+    };
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const { name, value } = e.target;
@@ -433,11 +459,10 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                                                 {member.regions.map((r) => (
                                                     <span
                                                         key={r.id}
-                                                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                                                            r.isPrimary
+                                                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${r.isPrimary
                                                                 ? 'border-blue-300 bg-blue-50 text-blue-800'
                                                                 : 'border-gray-200 bg-gray-50 text-gray-700'
-                                                        }`}
+                                                            }`}
                                                         title={r.isPrimary ? 'Primary (auto-selected on login)' : undefined}
                                                     >
                                                         {r.isPrimary && (
@@ -684,7 +709,9 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                             <div className="flex items-center gap-2 flex-shrink-0">
                                 {activityLogs.length > 0 && (
                                     <Badge variant="secondary" className="h-6">
-                                        {activityLogs.length} entr{activityLogs.length === 1 ? 'y' : 'ies'}
+                                        {isLoadingAllActivity
+                                            ? 'Loading all...'
+                                            : `${activityLogs.length} entr${activityLogs.length === 1 ? 'y' : 'ies'}`}
                                     </Badge>
                                 )}
                                 {activityLogs.length > 0 && (
@@ -693,7 +720,7 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                                         variant="outline"
                                         size="sm"
                                         className="h-8 gap-1.5 text-xs"
-                                        onClick={() => setActivityLogExpanded((prev) => !prev)}
+                                        onClick={handleToggleActivityLog}
                                         aria-expanded={activityLogExpanded}
                                         aria-label={activityLogExpanded ? 'Collapse activity log' : 'Expand activity log'}
                                     >
