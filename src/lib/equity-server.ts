@@ -39,6 +39,8 @@ export interface EquitySnapshotResponse {
   regionName: string;
   calculatedAt: string;
   latestPlantPrice118kg: number | null;
+  latestGasPurchaseBase118kg: number | null;
+  gasCostSource: 'LAST_GAS_PURCHASE' | 'PLANT_PRICE_FALLBACK';
   calculation: EquityCalculationResult;
   wallets: BankWalletOption[];
   capitalEntries: EquityCapitalLedgerRow[];
@@ -74,6 +76,7 @@ export async function getBusinessEquitySnapshot(
     activeWalletsDoc,
     cylinders,
     plantPrices,
+    gasPurchaseBatches,
     customItems,
     b2bCustomers,
     vendors,
@@ -84,9 +87,9 @@ export async function getBusinessEquitySnapshot(
   ] = await Promise.all([
     regionId
       ? prisma.region.findUnique({
-          where: { id: regionId },
-          select: { id: true, name: true },
-        })
+        where: { id: regionId },
+        select: { id: true, name: true },
+      })
       : Promise.resolve(null),
     prisma.region.findMany({
       select: { id: true, name: true },
@@ -115,6 +118,20 @@ export async function getBusinessEquitySnapshot(
         regionId: true,
         plantPrice118kg: true,
         date: true,
+      },
+    }),
+    prisma.vendorPurchaseBatch.findMany({
+      where: {
+        category: 'GAS_PURCHASE',
+        status: 'ACTIVE',
+        undoneAt: null,
+        basePricePer11_8kg: { gt: 0 },
+        ...(regionId ? { OR: [{ regionId }, { regionId: null }] } : {}),
+      },
+      orderBy: [{ purchaseDate: 'desc' }, { createdAt: 'desc' }],
+      select: {
+        regionId: true,
+        basePricePer11_8kg: true,
       },
     }),
     prisma.customItem.findMany({
@@ -242,6 +259,55 @@ export async function getBusinessEquitySnapshot(
     fallbackPlantPrice118kg ??
     (plantPriceByRegion.size > 0 ? Array.from(plantPriceByRegion.values())[0] : null);
 
+  // Resolve latest active gas purchase 11.8kg base price per region + legacy null fallback
+  const gasPurchaseByRegion = new Map<string, number>();
+  let fallbackGasPurchase118kg: number | null = null;
+  let latestBranchGasPrice: number | null = null;
+
+  for (const batch of gasPurchaseBatches) {
+    const price = Number(batch.basePricePer11_8kg || 0);
+    if (price <= 0) continue;
+
+    if (batch.regionId == null) {
+      if (fallbackGasPurchase118kg === null) {
+        fallbackGasPurchase118kg = price;
+      }
+    } else if (!gasPurchaseByRegion.has(batch.regionId)) {
+      gasPurchaseByRegion.set(batch.regionId, price);
+      if (regionId && batch.regionId === regionId && latestBranchGasPrice === null) {
+        latestBranchGasPrice = price;
+      }
+    }
+  }
+
+  const effectiveLatestGasPurchaseBase =
+    latestBranchGasPrice ??
+    fallbackGasPurchase118kg ??
+    (gasPurchaseByRegion.size > 0 ? Array.from(gasPurchaseByRegion.values())[0] : null);
+
+  // Value FULL cylinder gas at last gas purchase base price per region, falling back to plant price.
+  const effectiveGasCostByRegion = new Map<string, number>();
+  const allValuationRegionIds = new Set<string>([
+    ...plantPriceByRegion.keys(),
+    ...gasPurchaseByRegion.keys(),
+  ]);
+  for (const cyl of cylinders) {
+    if (cyl.regionId) allValuationRegionIds.add(cyl.regionId);
+  }
+  for (const rid of allValuationRegionIds) {
+    const resolved =
+      gasPurchaseByRegion.get(rid) ??
+      (regionId && rid === regionId ? fallbackGasPurchase118kg : null) ??
+      plantPriceByRegion.get(rid);
+    if (resolved != null && resolved > 0) {
+      effectiveGasCostByRegion.set(rid, resolved);
+    }
+  }
+  const effectiveGasCostFallback118kg = fallbackGasPurchase118kg ?? fallbackPlantPrice118kg;
+  const hasAnyGasPurchaseCost = regionId
+    ? (latestBranchGasPrice ?? fallbackGasPurchase118kg) !== null
+    : effectiveLatestGasPurchaseBase !== null;
+
   const regionNameMap = new Map<string, string>(
     allRegions.map((r) => [r.id, r.name])
   );
@@ -282,8 +348,8 @@ export async function getBusinessEquitySnapshot(
       purchasePrice: c.purchasePrice != null ? Number(c.purchasePrice) : 0,
       regionId: c.regionId,
     })),
-    plantPriceByRegion,
-    fallbackPlantPrice118kg,
+    plantPriceByRegion: effectiveGasCostByRegion,
+    fallbackPlantPrice118kg: effectiveGasCostFallback118kg,
     calculateGasUnitCost: calculateGasUnitCostFromPlant,
     customItems: customItems.map((i) => ({
       id: i.id,
@@ -361,6 +427,11 @@ export async function getBusinessEquitySnapshot(
     calculatedAt: new Date().toISOString(),
     latestPlantPrice118kg:
       effectiveLatestPlantPrice != null ? roundWholeRupees(effectiveLatestPlantPrice) : null,
+    latestGasPurchaseBase118kg:
+      effectiveLatestGasPurchaseBase != null
+        ? roundWholeRupees(effectiveLatestGasPurchaseBase)
+        : null,
+    gasCostSource: hasAnyGasPurchaseCost ? 'LAST_GAS_PURCHASE' : 'PLANT_PRICE_FALLBACK',
     calculation,
     wallets: activeWallets,
     capitalEntries,

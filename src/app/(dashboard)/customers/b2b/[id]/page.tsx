@@ -854,8 +854,9 @@ export default function B2BCustomerDetailPage() {
         }
       }
 
-      // Persist last gas purchase cost (11.8kg base) so realized profit tracks (sell − cost)
-      const costBase118 = Number(pricingInfo?.costBasePrice?.price118kg) || 0;
+      // Persist last gas purchase cost (11.8kg base), falling back to plant price when none exists yet
+      const costBase118 =
+        Number(pricingInfo?.costBasePrice?.price118kg ?? pricingInfo?.plantPrice?.price118kg) || 0;
       const capacityForCost = getCapacityFromTypeString(cylTypeForPricing);
       newItems[index].costPrice = calculateGasUnitCostFromPlant(costBase118, capacityForCost);
     } else if (
@@ -875,7 +876,8 @@ export default function B2BCustomerDetailPage() {
           newItems[index].pricePerItem = calculatedPrice;
         }
         if (!newItems[index].costPrice) {
-          const costBase118 = Number(pricingInfo?.costBasePrice?.price118kg) || 0;
+          const costBase118 =
+            Number(pricingInfo?.costBasePrice?.price118kg ?? pricingInfo?.plantPrice?.price118kg) || 0;
           newItems[index].costPrice = calculateGasUnitCostFromPlant(costBase118, cylinderCapacity);
         }
       }
@@ -1081,7 +1083,8 @@ export default function B2BCustomerDetailPage() {
   const applyCalculatedPrices = () => {
     if (!pricingInfo) return;
 
-    const costBase118 = Number(pricingInfo?.costBasePrice?.price118kg) || 0;
+    const costBase118 =
+      Number(pricingInfo?.costBasePrice?.price118kg ?? pricingInfo?.plantPrice?.price118kg) || 0;
 
     const updatedItems = gasItems.map(item => {
       let calculatedPrice = 0;
@@ -1103,7 +1106,7 @@ export default function B2BCustomerDetailPage() {
       return {
         ...item,
         pricePerItem: calculatedPrice > 0 ? Math.round(calculatedPrice) : item.pricePerItem,
-        costPrice: calculateGasUnitCostFromPlant(costBase118, capacity),
+        costPrice: calculateGasUnitCostFromPlant(costBase118, capacity) || item.costPrice || 0,
       };
     });
 

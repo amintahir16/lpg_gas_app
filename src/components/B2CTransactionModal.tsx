@@ -209,7 +209,8 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
             const cylinderType = inventoryType?.cylinderType ?? '';
             updated[index].cylinderType = cylinderType;
             let calculatedPrice = 0;
-            const costBase118 = Number(pricingInfo?.costBasePrice?.price118kg) || 0;
+            const costBase118 =
+                Number(pricingInfo?.costBasePrice?.price118kg ?? pricingInfo?.plantPrice?.price118kg) || 0;
             const costPerKg = costBase118 > 0 ? (costBase118 / 11.8) : 0;
 
             let cylinderWeightForCost =
@@ -277,7 +278,8 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
     const applyCalculatedPrices = () => {
         if (!pricingInfo) return;
 
-        const costBase118 = Number(pricingInfo?.costBasePrice?.price118kg) || 0;
+        const costBase118 =
+            Number(pricingInfo?.costBasePrice?.price118kg ?? pricingInfo?.plantPrice?.price118kg) || 0;
         const costPerKg = costBase118 > 0 ? (costBase118 / 11.8) : 0;
 
         const updatedItems = gasItems.map(item => {
@@ -323,7 +325,7 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
                 // Also apply Option 1 cost auto-calculation if possible
                 costPrice: (costPerKg > 0 && cylinderWeightForCost > 0)
                     ? Math.round(costPerKg * cylinderWeightForCost)
-                    : 0
+                    : item.costPrice
 };
         });
 

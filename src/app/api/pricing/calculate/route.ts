@@ -138,7 +138,8 @@ export async function GET(request: NextRequest) {
     const costPerKg = plantPrice118kg / 11.8;
     const endPricePerKg = costPerKg + marginPerKg;
 
-    // Resolve actual cost base (11.8kg) strictly from the latest active gas purchase (no plant price fallback).
+    // Resolve actual cost base (11.8kg) from the latest active gas purchase;
+    // fall back to plantPrice118kg when no active gas purchase with basePricePer11_8kg exists yet.
     let latestGasPurchase = await prisma.vendorPurchaseBatch.findFirst({
       where: {
         category: 'GAS_PURCHASE',
@@ -177,10 +178,11 @@ export async function GET(request: NextRequest) {
       latestGasPurchase?.basePricePer11_8kg != null
         ? parseFloat(latestGasPurchase.basePricePer11_8kg.toString())
         : null;
-    const effectiveCostBase118kg =
-      lastGasPurchaseBase118kg !== null && lastGasPurchaseBase118kg > 0
-        ? lastGasPurchaseBase118kg
-        : 0;
+    const hasGasPurchaseBase =
+      lastGasPurchaseBase118kg !== null && lastGasPurchaseBase118kg > 0;
+    const effectiveCostBase118kg = hasGasPurchaseBase
+      ? lastGasPurchaseBase118kg
+      : plantPrice118kg;
 
     const prices = {
       plantPrice: {
@@ -190,7 +192,7 @@ export async function GET(request: NextRequest) {
       },
       costBasePrice: {
         price118kg: effectiveCostBase118kg,
-        source: effectiveCostBase118kg > 0 ? 'LAST_GAS_PURCHASE' : 'NONE',
+        source: hasGasPurchaseBase ? 'LAST_GAS_PURCHASE' : 'PLANT_PRICE_FALLBACK',
         purchaseDate: latestGasPurchase?.purchaseDate ?? null,
         invoiceNumber: latestGasPurchase?.invoiceNumber ?? null,
       },

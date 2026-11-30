@@ -46,6 +46,8 @@ interface EquityApiResponse {
   regionName: string;
   calculatedAt: string;
   latestPlantPrice118kg: number | null;
+  latestGasPurchaseBase118kg?: number | null;
+  gasCostSource?: 'LAST_GAS_PURCHASE' | 'PLANT_PRICE_FALLBACK';
   calculation: EquityCalculationResult;
   wallets: BankWalletOption[];
   capitalEntries: EquityCapitalLedgerRow[];
@@ -625,10 +627,17 @@ export default function BusinessEquityPage() {
                 <TableRow>
                   <TableCell className="font-medium">Gas Inside FULL Cylinders</TableCell>
                   <TableCell className="text-xs text-gray-600">
-                    {meta?.pricedFullCylinderCount ?? 0} full cylinders valued @ latest plant price
-                    {data?.latestPlantPrice118kg
-                      ? ` (${formatCurrency(data.latestPlantPrice118kg)} / 11.8kg)`
-                      : ''}
+                    {meta?.pricedFullCylinderCount ?? 0} full cylinders valued @{' '}
+                    {data?.gasCostSource === 'LAST_GAS_PURCHASE'
+                      ? 'last gas purchase base'
+                      : 'latest plant price'}
+                    {(() => {
+                      const rate =
+                        data?.gasCostSource === 'LAST_GAS_PURCHASE'
+                          ? data?.latestGasPurchaseBase118kg
+                          : data?.latestPlantPrice118kg;
+                      return rate ? ` (${formatCurrency(rate)} / 11.8kg)` : '';
+                    })()}
                   </TableCell>
                   <TableCell className="text-right font-semibold text-emerald-700">
                     {formatCurrency(calc?.assets.gasInFullCylinders ?? 0)}
