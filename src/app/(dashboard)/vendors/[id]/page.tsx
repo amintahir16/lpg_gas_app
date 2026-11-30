@@ -35,6 +35,11 @@ import {
   nowLocalTime,
   todayLocalDate,
 } from '@/lib/financial-period';
+import {
+  getVendorItemFormGuidance,
+  isCylinderPurchaseCategory,
+  isGasPurchaseCategory,
+} from '@/lib/vendor-categories';
 import { VendorDetailSkeleton } from '@/components/skeletons';
 
 interface Vendor {
@@ -196,6 +201,7 @@ export default function VendorDetailPage() {
     description: '',
     category: ''
   });
+  const [editItemError, setEditItemError] = useState<string | null>(null);
 
   // Purchase form state
   const [showPurchaseForm, setShowPurchaseForm] = useState(false);
@@ -215,45 +221,6 @@ export default function VendorDetailPage() {
     commercial: []
   });
 
-  // Smart category detection for cylinder purchase
-  const isCylinderPurchaseCategory = (categorySlug: string, categoryName: string) => {
-    // Normalize both slug and name for comparison
-    const normalizedSlug = categorySlug?.toLowerCase().replace(/[_-]/g, '') || '';
-    const normalizedName = categoryName?.toLowerCase().replace(/[_-]/g, '') || '';
-
-    // Check for various cylinder purchase patterns
-    const cylinderPatterns = [
-      'cylinderpurchase',
-      'cylinderspurchase',
-      'cylinderpurchases',
-      'cylinderspurchases'
-    ];
-
-    return cylinderPatterns.some(pattern =>
-      normalizedSlug.includes(pattern) ||
-      normalizedName.includes(pattern)
-    );
-  };
-
-  // Smart category detection for gas purchase
-  const isGasPurchaseCategory = (categorySlug: string, categoryName: string) => {
-    // Normalize both slug and name for comparison
-    const normalizedSlug = categorySlug?.toLowerCase().replace(/[_-]/g, '') || '';
-    const normalizedName = categoryName?.toLowerCase().replace(/[_-]/g, '') || '';
-
-    // Check for various gas purchase patterns
-    const gasPatterns = [
-      'gaspurchase',
-      'gasfilling',
-      'gasrefill',
-      'gasrefilling'
-    ];
-
-    return gasPatterns.some(pattern =>
-      normalizedSlug.includes(pattern) ||
-      normalizedName.includes(pattern)
-    );
-  };
   // Default cylinder purchase items for Cylinder Purchase category
   const defaultCylinderItems = [
     { itemName: 'Domestic (11.8kg) Cylinder', quantity: 0, unitPrice: 0, totalPrice: 0, status: 'EMPTY' },
@@ -399,6 +366,11 @@ export default function VendorDetailPage() {
     description: '',
     category: ''
   });
+  const [itemFormError, setItemFormError] = useState<string | null>(null);
+  const itemGuidance = getVendorItemFormGuidance(
+    vendor?.category?.slug,
+    vendor?.category?.name
+  );
 
   useEffect(() => {
     fetchVendor();
@@ -1002,33 +974,51 @@ export default function VendorDetailPage() {
       description: item.description || '',
       category: item.category || ''
     });
+    setEditItemError(null);
     setShowEditItemModal(true);
   };
 
   const handleUpdateItem = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedName = editItemFormData.name.trim();
+    const trimmedCategory = editItemFormData.category.trim();
 
+    if (!trimmedName) {
+      setEditItemError('Item name is required.');
+      return;
+    }
+    if (itemGuidance.requireCategory && !trimmedCategory) {
+      setEditItemError('Both item name and category are required for this vendor category.');
+      return;
+    }
+
+    setEditItemError(null);
     try {
       const response = await fetch(`/api/vendors/${vendorId}/items/${editingItem.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editItemFormData)
+        body: JSON.stringify({
+          ...editItemFormData,
+          name: trimmedName,
+          category: trimmedCategory,
+        })
       });
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || 'Failed to update item');
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.error || error.message || 'Failed to update item');
       }
 
       // Refresh vendor data
       await fetchVendor();
+      fetchVendorItems();
 
       // Close modal
       setShowEditItemModal(false);
       setEditingItem(null);
     } catch (error) {
       console.error('Error updating item:', error);
-      alert('Failed to update item');
+      setEditItemError(error instanceof Error ? error.message : 'Failed to update item');
     }
   };
 
@@ -1564,28 +1554,44 @@ export default function VendorDetailPage() {
 
   const handleAddItem = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!itemFormData.name.trim()) return;
+    const trimmedName = itemFormData.name.trim();
+    const trimmedCategory = itemFormData.category.trim();
 
+    if (!trimmedName) {
+      setItemFormError('Item name is required.');
+      return;
+    }
+    if (itemGuidance.requireCategory && !trimmedCategory) {
+      setItemFormError('Both item name and category are required for this vendor category.');
+      return;
+    }
+
+    setItemFormError(null);
     try {
       const response = await fetch(`/api/vendors/${vendorId}/items`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(itemFormData)
+        body: JSON.stringify({
+          ...itemFormData,
+          name: trimmedName,
+          category: trimmedCategory,
+        })
       });
 
       if (!response.ok) {
-        const error = await response.json();
-        alert(error.error || 'Failed to add item');
+        const error = await response.json().catch(() => ({}));
+        setItemFormError(error.error || 'Failed to add item');
         return;
       }
 
       setShowItemForm(false);
       setItemFormData({ name: '', description: '', category: '' });
+      setItemFormError(null);
       fetchVendor();
       fetchVendorItems();
     } catch (error) {
       console.error('Error adding item:', error);
-      alert('Failed to add item');
+      setItemFormError('Failed to add item');
     }
   };
 
@@ -3163,6 +3169,15 @@ export default function VendorDetailPage() {
               </CardHeader>
               <CardContent>
                 <form onSubmit={handleAddItem} className="space-y-4">
+                  <div
+                    className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+                      itemGuidance.isCylinderOrGas
+                        ? 'border-blue-200 bg-blue-50 text-blue-900'
+                        : 'border-amber-200 bg-amber-50 text-amber-900'
+                    }`}
+                  >
+                    {itemGuidance.bannerText}
+                  </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Item Name *
@@ -3171,32 +3186,41 @@ export default function VendorDetailPage() {
                       value={itemFormData.name}
                       onChange={(e) => {
                         const val = e.target.value;
+                        setItemFormError(null);
                         setItemFormData({
                           ...itemFormData,
                           name: val.charAt(0).toUpperCase() + val.slice(1)
                         });
                       }}
-                      placeholder="e.g., Domestic (11.8kg) Cylinder"
+                      placeholder={itemGuidance.namePlaceholder}
                       required
                       className="h-9 text-sm"
                     />
+                    <p className="mt-1 text-xs text-gray-500">
+                      {itemGuidance.nameHint}
+                    </p>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Category
+                      {itemGuidance.categoryLabel}
                     </label>
                     <Input
                       value={itemFormData.category}
                       onChange={(e) => {
                         const val = e.target.value;
+                        setItemFormError(null);
                         setItemFormData({
                           ...itemFormData,
                           category: val.charAt(0).toUpperCase() + val.slice(1)
                         });
                       }}
-                      placeholder="e.g., Cylinder, Gas, Vaporizer"
+                      placeholder={itemGuidance.categoryPlaceholder}
+                      required={itemGuidance.requireCategory}
                       className="h-9 text-sm"
                     />
+                    <p className="mt-1 text-xs text-gray-500">
+                      {itemGuidance.categoryHint}
+                    </p>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -3215,8 +3239,23 @@ export default function VendorDetailPage() {
                       className="h-9 text-sm"
                     />
                   </div>
+                  {itemFormError && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                      {itemFormError}
+                    </div>
+                  )}
                   <div className="flex gap-3">
-                    <Button type="submit" size="sm" className="h-9">Add Item</Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      className="h-9"
+                      disabled={
+                        !itemFormData.name.trim() ||
+                        (itemGuidance.requireCategory && !itemFormData.category.trim())
+                      }
+                    >
+                      Add Item
+                    </Button>
                     <Button
                       type="button"
                       variant="outline"
@@ -3225,6 +3264,7 @@ export default function VendorDetailPage() {
                       onClick={() => {
                         setShowItemForm(false);
                         setItemFormData({ name: '', description: '', category: '' });
+                        setItemFormError(null);
                       }}
                     >
                       Cancel
@@ -3608,29 +3648,51 @@ export default function VendorDetailPage() {
               </div>
 
               <form onSubmit={handleUpdateItem} className="space-y-4">
+                <div
+                  className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+                    itemGuidance.isCylinderOrGas
+                      ? 'border-blue-200 bg-blue-50 text-blue-900'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  {itemGuidance.bannerText}
+                </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Item Name *
                   </label>
                   <Input
                     value={editItemFormData.name}
-                    onChange={(e) => setEditItemFormData({ ...editItemFormData, name: e.target.value })}
-                    placeholder="Enter item name"
+                    onChange={(e) => {
+                      setEditItemError(null);
+                      setEditItemFormData({ ...editItemFormData, name: e.target.value });
+                    }}
+                    placeholder={itemGuidance.namePlaceholder}
                     required
                     className="h-9 text-sm"
                   />
+                  <p className="mt-1 text-xs text-gray-500">
+                    {itemGuidance.nameHint}
+                  </p>
                 </div>
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Category
+                    {itemGuidance.categoryLabel}
                   </label>
                   <Input
                     value={editItemFormData.category}
-                    onChange={(e) => setEditItemFormData({ ...editItemFormData, category: e.target.value })}
-                    placeholder="Enter category"
+                    onChange={(e) => {
+                      setEditItemError(null);
+                      setEditItemFormData({ ...editItemFormData, category: e.target.value });
+                    }}
+                    placeholder={itemGuidance.categoryPlaceholder}
+                    required={itemGuidance.requireCategory}
                     className="h-9 text-sm"
                   />
+                  <p className="mt-1 text-xs text-gray-500">
+                    {itemGuidance.categoryHint}
+                  </p>
                 </div>
 
                 <div>
@@ -3645,8 +3707,24 @@ export default function VendorDetailPage() {
                   />
                 </div>
 
+                {editItemError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    {editItemError}
+                  </div>
+                )}
+
                 <div className="flex gap-3 pt-2">
-                  <Button type="submit" size="sm" className="h-9">Update Item</Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="h-9"
+                    disabled={
+                      !editItemFormData.name.trim() ||
+                      (itemGuidance.requireCategory && !editItemFormData.category.trim())
+                    }
+                  >
+                    Update Item
+                  </Button>
                   <Button
                     type="button"
                     variant="outline"
@@ -3655,6 +3733,7 @@ export default function VendorDetailPage() {
                     onClick={() => {
                       setShowEditItemModal(false);
                       setEditingItem(null);
+                      setEditItemError(null);
                     }}
                   >
                     Cancel

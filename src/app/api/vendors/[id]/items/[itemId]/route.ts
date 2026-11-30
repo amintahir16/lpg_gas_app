@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { ActivityAction, logActivity } from '@/lib/activityLogger';
+import { isCylinderOrGasVendorCategory } from '@/lib/vendor-categories';
 
 // PUT - Update vendor item
 export async function PUT(
@@ -20,9 +21,12 @@ export async function PUT(
     const { id, itemId } = await params;
     const body = await request.json();
     const { name, description, category } = body;
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    const trimmedCategory = typeof category === 'string' ? category.trim() : '';
+    const trimmedDescription = typeof description === 'string' ? description.trim() : '';
 
     // Validate required fields
-    if (!name || name.trim() === '') {
+    if (!trimmedName) {
       return NextResponse.json(
         { error: 'Item name is required' },
         { status: 400 }
@@ -35,7 +39,14 @@ export async function PUT(
         id: itemId,
         vendorId: id,
         ...regionScopedWhere(regionId),
-      }
+      },
+      include: {
+        vendor: {
+          select: {
+            category: { select: { slug: true, name: true } },
+          },
+        },
+      },
     });
 
     if (!existingItem) {
@@ -45,13 +56,25 @@ export async function PUT(
       );
     }
 
+    const isCylinderOrGas = isCylinderOrGasVendorCategory(
+      existingItem.vendor?.category?.slug,
+      existingItem.vendor?.category?.name,
+    );
+
+    if (!isCylinderOrGas && !trimmedCategory) {
+      return NextResponse.json(
+        { error: 'Both item name and category are required for this vendor category' },
+        { status: 400 }
+      );
+    }
+
     // Update item
     const updatedItem = await prisma.vendorInventory.update({
       where: { id: itemId },
       data: {
-        name: name.trim(),
-        description: description?.trim() || null,
-        category: category?.trim() || null,
+        name: trimmedName,
+        description: trimmedDescription || null,
+        category: trimmedCategory || 'General',
         updatedAt: new Date()
       }
     });

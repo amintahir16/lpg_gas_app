@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { ActivityAction, logActivity } from '@/lib/activityLogger';
+import { isCylinderOrGasVendorCategory } from '@/lib/vendor-categories';
 
 // GET all items for a vendor
 export async function GET(
@@ -52,11 +53,38 @@ export async function POST(
     const regionId = getActiveRegionId(request);
     const { id } = await params;
     const body = await request.json();
-    const { name, description, category, defaultUnit } = body;
+    const { name, description, category } = body;
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    const trimmedCategory = typeof category === 'string' ? category.trim() : '';
+    const trimmedDescription = typeof description === 'string' ? description.trim() : '';
 
-    if (!name) {
+    if (!trimmedName) {
       return NextResponse.json(
         { error: 'Item name is required' },
+        { status: 400 }
+      );
+    }
+
+    const vendor = await prisma.vendor.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        category: { select: { slug: true, name: true } },
+      },
+    });
+
+    if (!vendor) {
+      return NextResponse.json({ error: 'Vendor not found' }, { status: 404 });
+    }
+
+    const isCylinderOrGas = isCylinderOrGasVendorCategory(
+      vendor.category?.slug,
+      vendor.category?.name,
+    );
+
+    if (!isCylinderOrGas && !trimmedCategory) {
+      return NextResponse.json(
+        { error: 'Both item name and category are required for this vendor category' },
         { status: 400 }
       );
     }
@@ -65,9 +93,9 @@ export async function POST(
     const item = await prisma.vendorInventory.create({
       data: {
         vendorId: id,
-        name,
-        description,
-        category: category || 'General',
+        name: trimmedName,
+        description: trimmedDescription || null,
+        category: trimmedCategory || 'General',
         quantity: 0,
         unitPrice: 0,
         status: 'IN_STOCK',
