@@ -52,12 +52,23 @@ export async function GET(request: NextRequest) {
             const extractedTypeName = nameMatch[1].trim();
             const capacity = parseFloat(nameMatch[2]);
             
-            // Filter by typeName + capacity combination - fully dynamic approach
-            // This works for any type name and capacity, not just hardcoded ones
-            typeFilterCondition = {
-              typeName: extractedTypeName,
-              capacity: capacity
-            };
+            // Filter by typeName + capacity combination - fully dynamic approach.
+            // Generic "Cylinder (Xkg)" represents records without a custom typeName (null/empty/"Cylinder").
+            if (extractedTypeName.toLowerCase() === 'cylinder') {
+              typeFilterCondition = {
+                capacity: capacity,
+                OR: [
+                  { typeName: null },
+                  { typeName: '' },
+                  { typeName: { equals: 'Cylinder', mode: 'insensitive' } },
+                ],
+              };
+            } else {
+              typeFilterCondition = {
+                typeName: { equals: extractedTypeName, mode: 'insensitive' },
+                capacity: capacity
+              };
+            }
           } else {
             // Fallback: filter by cylinderType string
             typeFilterCondition = { cylinderType: type };

@@ -9,6 +9,19 @@ export interface ParsedCylinderVariantKey {
   normalizedTypeNameLower: string | null;
 }
 
+/**
+ * Normalizes a cylinder typeName for variant grouping/matching.
+ * Empty strings and generic "Cylinder" map to null so capacity-only
+ * cylinders (e.g. "15KG") group together consistently.
+ */
+export function normalizeVariantTypeNameLower(typeName?: string | null): string | null {
+  const tnRaw = typeName?.trim().toLowerCase() ?? '';
+  if (!tnRaw || tnRaw === 'null' || tnRaw === 'cylinder') {
+    return null;
+  }
+  return tnRaw;
+}
+
 export function buildCylinderVariantKey(input: {
   cylinderType: string;
   typeName?: string | null;
@@ -18,10 +31,9 @@ export function buildCylinderVariantKey(input: {
     input.capacity === undefined || input.capacity === null || input.capacity === ''
       ? 'null'
       : String(
-          typeof input.capacity === 'string' ? parseFloat(input.capacity) : input.capacity,
-        );
-  const tnRaw = input.typeName?.trim() ?? '';
-  const tnNorm = tnRaw === '' ? 'null' : tnRaw.toLowerCase();
+        typeof input.capacity === 'string' ? parseFloat(input.capacity) : input.capacity,
+      );
+  const tnNorm = normalizeVariantTypeNameLower(input.typeName) ?? 'null';
   return `${input.cylinderType}|||${cap}|||${tnNorm}`;
 }
 
@@ -39,9 +51,9 @@ export function parseCylinderVariantKey(key: string): ParsedCylinderVariantKey |
     capacityStr === 'null' || capacityStr === ''
       ? null
       : (() => {
-          const n = parseFloat(capacityStr);
-          return Number.isFinite(n) ? n : null;
-        })();
+        const n = parseFloat(capacityStr);
+        return Number.isFinite(n) ? n : null;
+      })();
   const normalizedTypeNameLower =
     tnLower === 'null' || tnLower === '' ? null : tnLower.toLowerCase();
   return { cylinderType, capacity, normalizedTypeNameLower };
@@ -70,6 +82,18 @@ export function buildPrismaCylinderVariantWhere(
       equals: parsed.normalizedTypeNameLower,
       mode: 'insensitive' as const,
     };
+  } else if (parsed) {
+    // Explicit no-typeName variant (`|||null`): match null/empty/generic "Cylinder"
+    // via AND so callers that also spread `OR` clauses don't collide.
+    w.AND = [
+      {
+        OR: [
+          { typeName: null },
+          { typeName: '' },
+          { typeName: { equals: 'Cylinder', mode: 'insensitive' as const } },
+        ],
+      },
+    ];
   }
   return w;
 }

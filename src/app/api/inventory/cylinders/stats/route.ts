@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCylinderTypeDisplayName, normalizeTypeName } from '@/lib/cylinder-utils';
-import { buildCylinderVariantKey } from '@/lib/cylinder-variant-key';
+import { buildCylinderVariantKey, normalizeVariantTypeNameLower } from '@/lib/cylinder-variant-key';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
 
 export async function GET(request: NextRequest) {
@@ -30,26 +30,21 @@ export async function GET(request: NextRequest) {
     // Use a delimiter that won't conflict with data (|||)
     const uniqueCombinations = [...new Set(
       cylinderTypeStats.map(stat => {
-        // Normalize typeName to lowercase for grouping (case-insensitive)
-        const normalizedTypeName = stat.typeName 
-          ? stat.typeName.toLowerCase().trim() 
-          : 'null';
+        const normalizedTypeName = normalizeVariantTypeNameLower(stat.typeName) ?? 'null';
         return `${stat.cylinderType}|||${stat.capacity?.toString() || 'null'}|||${normalizedTypeName}`;
       })
     )];
-    
+
     const processedStats = uniqueCombinations.map(combination => {
       const [type, capacityStr, normalizedTypeNameLower] = combination.split('|||');
       const capacity = capacityStr !== 'null' ? parseFloat(capacityStr) : null;
-      const normalizedTypeNameLowercase = normalizedTypeNameLower !== 'null' ? normalizedTypeNameLower : null;
+      const normalizedTypeNameLowercase = normalizeVariantTypeNameLower(normalizedTypeNameLower);
 
       // Find all stats for this combination using case-insensitive typeName comparison
-      // This groups "special", "Special", "SPECIAL" together
+      // This groups "special", "Special", "SPECIAL" together, and matches null === null
       const statsForCombination = cylinderTypeStats.filter(stat => {
         const statCapacityStr = stat.capacity?.toString() || 'null';
-        const statTypeNameLower = stat.typeName 
-          ? stat.typeName.toLowerCase().trim() 
-          : 'null';
+        const statTypeNameLower = normalizeVariantTypeNameLower(stat.typeName);
         return (
           stat.cylinderType === type &&
           statCapacityStr === capacityStr &&
@@ -62,14 +57,14 @@ export async function GET(request: NextRequest) {
       const withCustomer = statsForCombination.find(stat => stat.currentStatus === 'WITH_CUSTOMER')?._count.id || 0;
       const retired = statsForCombination.find(stat => stat.currentStatus === 'RETIRED')?._count.id || 0;
       const maintenance = statsForCombination.find(stat => stat.currentStatus === 'MAINTENANCE')?._count.id || 0;
-      
+
       // Fully dynamic display logic - works for any cylinder type
       // Priority 1: If typeName exists, use it with capacity
       // Normalize typeName to proper case format for display (capitalize first letter of each word)
       let displayType: string;
       const normalizedTypeName = normalizeTypeName(normalizedTypeNameLowercase);
       const trimmedTypeName = normalizedTypeName ? String(normalizedTypeName).trim() : '';
-      
+
       if (trimmedTypeName && trimmedTypeName !== '' && trimmedTypeName !== 'Cylinder') {
         // Use normalized typeName with actual capacity from database
         // This ensures consistent display format (e.g., "Special" not "special" or "SPECIAL")
@@ -81,7 +76,7 @@ export async function GET(request: NextRequest) {
         // Fallback to utility function (extracts capacity from enum)
         displayType = getCylinderTypeDisplayName(type);
       }
-      
+
       const variantKey = buildCylinderVariantKey({
         cylinderType: type,
         typeName: normalizedTypeNameLowercase,
@@ -129,22 +124,22 @@ export async function GET(request: NextRequest) {
       // Extract typeName and capacity from display type for sorting
       const aMatch = a.type.match(/^([^(]+)\s*\((\d+\.?\d*)kg\)/);
       const bMatch = b.type.match(/^([^(]+)\s*\((\d+\.?\d*)kg\)/);
-      
+
       if (aMatch && bMatch) {
         const aTypeName = aMatch[1].trim().toLowerCase();
         const bTypeName = bMatch[1].trim().toLowerCase();
         const aCapacity = parseFloat(aMatch[2]);
         const bCapacity = parseFloat(bMatch[2]);
-        
+
         // First sort by capacity (ascending)
         if (aCapacity !== bCapacity) {
           return aCapacity - bCapacity;
         }
-        
+
         // If capacity is the same, sort by typeName alphabetically
         return aTypeName.localeCompare(bTypeName);
       }
-      
+
       // Fallback: sort by display type string
       return a.type.localeCompare(b.type);
     });
@@ -159,9 +154,9 @@ export async function GET(request: NextRequest) {
       }),
       regionId
         ? prisma.region.findUnique({
-            where: { id: regionId },
-            select: { name: true },
-          })
+          where: { id: regionId },
+          select: { name: true },
+        })
         : Promise.resolve(null),
     ]);
 
@@ -172,9 +167,7 @@ export async function GET(request: NextRequest) {
 
     for (const group of purchaseGroups) {
       const capacity = group.capacity != null ? Number(group.capacity) : null;
-      const normalizedTypeNameLowercase = group.typeName
-        ? group.typeName.toLowerCase().trim()
-        : null;
+      const normalizedTypeNameLowercase = normalizeVariantTypeNameLower(group.typeName);
       const normalizedTypeName = normalizeTypeName(normalizedTypeNameLowercase);
       const trimmedTypeName = normalizedTypeName ? String(normalizedTypeName).trim() : '';
 

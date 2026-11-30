@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getCylinderTypeDisplayName, normalizeTypeName } from '@/lib/cylinder-utils';
-import { buildCylinderVariantKey } from '@/lib/cylinder-variant-key';
+import { buildCylinderVariantKey, normalizeVariantTypeNameLower } from '@/lib/cylinder-variant-key';
 import { adoptLegacyB2bCustomerIfNeeded, getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { prismaB2bCustomerHeldCylinderWhere } from '@/lib/b2b-customer-cylinder-location';
 
@@ -13,7 +13,7 @@ export async function GET(
 ) {
   try {
     const session = await getServerSession(authOptions);
-    
+
     if (!session?.user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -110,9 +110,7 @@ export async function GET(
     // Process cylinder dues with proper display names (same logic as inventory stats)
     const uniqueCombinations = [...new Set(
       cylinderDues.map(stat => {
-        const normalizedTypeName = stat.typeName 
-          ? stat.typeName.toLowerCase().trim() 
-          : 'null';
+        const normalizedTypeName = normalizeVariantTypeNameLower(stat.typeName) ?? 'null';
         return `${stat.cylinderType}|||${stat.capacity?.toString() || 'null'}|||${normalizedTypeName}`;
       })
     )];
@@ -130,14 +128,12 @@ export async function GET(
     const processedDues = finalUniqueCombinations.map(combination => {
       const [type, capacityStr, normalizedTypeNameLower] = combination.split('|||');
       const capacity = capacityStr !== 'null' ? parseFloat(capacityStr) : null;
-      const normalizedTypeNameLowercase = normalizedTypeNameLower !== 'null' ? normalizedTypeNameLower : null;
+      const normalizedTypeNameLowercase = normalizeVariantTypeNameLower(normalizedTypeNameLower);
 
       // Find all dues for this combination
       const duesForCombination = cylinderDues.filter(stat => {
         const statCapacityStr = stat.capacity?.toString() || 'null';
-        const statTypeNameLower = stat.typeName 
-          ? stat.typeName.toLowerCase().trim() 
-          : 'null';
+        const statTypeNameLower = normalizeVariantTypeNameLower(stat.typeName);
         return (
           stat.cylinderType === type &&
           statCapacityStr === capacityStr &&
@@ -154,7 +150,7 @@ export async function GET(
       let displayType: string;
       const normalizedTypeName = normalizeTypeName(normalizedTypeNameLowercase);
       const trimmedTypeName = normalizedTypeName ? String(normalizedTypeName).trim() : '';
-      
+
       if (trimmedTypeName && trimmedTypeName !== '' && trimmedTypeName !== 'Cylinder') {
         displayType = `${trimmedTypeName} (${capacity !== null ? capacity : 'N/A'}kg)`;
       } else if (capacity !== null) {

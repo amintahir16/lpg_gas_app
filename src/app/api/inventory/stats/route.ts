@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCylinderTypeDisplayName, normalizeTypeName } from '@/lib/cylinder-utils';
+import { normalizeVariantTypeNameLower } from '@/lib/cylinder-variant-key';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
 
 export async function GET(request: NextRequest) {
@@ -71,9 +72,7 @@ export async function GET(request: NextRequest) {
     // Use case-insensitive typeName comparison to merge "special" and "Special"
     const uniqueCombinations = [...new Set(
       cylinderTypeStats.map(stat => {
-        const normalizedTypeName = stat.typeName 
-          ? stat.typeName.toLowerCase().trim() 
-          : 'null';
+        const normalizedTypeName = normalizeVariantTypeNameLower(stat.typeName) ?? 'null';
         return `${stat.cylinderType}|||${stat.capacity?.toString() || 'null'}|||${normalizedTypeName}`;
       })
     )];
@@ -81,14 +80,12 @@ export async function GET(request: NextRequest) {
     const processedStats = uniqueCombinations.map(combination => {
       const [type, capacityStr, normalizedTypeNameLower] = combination.split('|||');
       const capacity = capacityStr !== 'null' ? parseFloat(capacityStr) : null;
-      const normalizedTypeNameLowercase = normalizedTypeNameLower !== 'null' ? normalizedTypeNameLower : null;
+      const normalizedTypeNameLowercase = normalizeVariantTypeNameLower(normalizedTypeNameLower);
 
       // Find all stats for this combination using case-insensitive typeName comparison
       const statsForCombination = cylinderTypeStats.filter(stat => {
         const statCapacityStr = stat.capacity?.toString() || 'null';
-        const statTypeNameLower = stat.typeName 
-          ? stat.typeName.toLowerCase().trim() 
-          : 'null';
+        const statTypeNameLower = normalizeVariantTypeNameLower(stat.typeName);
         return (
           stat.cylinderType === type &&
           statCapacityStr === capacityStr &&
