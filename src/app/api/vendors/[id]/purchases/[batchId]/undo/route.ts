@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { getActiveRegionId, belongsToActiveRegion } from '@/lib/region';
+import { getActiveRegionId, belongsToActiveRegion, regionScopedWhere } from '@/lib/region';
 import { ActivityAction, logActivity } from '@/lib/activityLogger';
+import { recalculateVendorPurchaseEntryStatuses } from '@/lib/vendor-purchase-status';
 import {
   assertPurchaseEffectsReversible,
   reversePurchaseInventoryEffects,
@@ -39,11 +40,25 @@ export async function POST(
     const regionId = getActiveRegionId(request);
     const { id: vendorId, batchId } = await params;
     const body = await request.json().catch(() => ({}));
+    const mode = body?.mode === 'payment' ? 'payment' : 'purchase';
+    const paymentId = typeof body?.paymentId === 'string' ? body.paymentId.trim() : '';
     const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
 
     if (!reason) {
       return NextResponse.json(
-        { error: 'A reason is required to undo a purchase entry' },
+        {
+          error:
+            mode === 'payment'
+              ? 'A reason is required to undo a payment'
+              : 'A reason is required to undo a purchase entry',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (mode === 'payment' && !paymentId) {
+      return NextResponse.json(
+        { error: 'Payment ID is required to undo a payment' },
         { status: 400 }
       );
     }
@@ -100,6 +115,116 @@ export async function POST(
         alreadyUndone: true,
         message: 'Purchase entry is already undone',
         batch: existingBatch,
+      });
+    }
+
+    if (mode === 'payment') {
+      const targetRegionId = existingBatch?.regionId ?? fallbackEntries[0]?.regionId ?? regionId;
+      const invoiceLabel =
+        existingBatch?.invoiceNumber ?? fallbackEntries[0]?.invoiceNumber ?? null;
+
+      if (!existingBatch && fallbackEntries.every((e) => e.status === 'CANCELLED')) {
+        return NextResponse.json(
+          { error: 'Purchase entry is already undone' },
+          { status: 409 }
+        );
+      }
+
+      let paymentResult;
+      try {
+        paymentResult = await prisma.$transaction(async (tx) => {
+          const payment = await tx.vendorPayment.findFirst({
+            where: {
+              id: paymentId,
+              vendorId,
+              ...regionScopedWhere(targetRegionId),
+            },
+          });
+
+          if (!payment) {
+            throw Object.assign(new Error('Payment not found'), { statusCode: 404 });
+          }
+
+          if (payment.status === 'CANCELLED') {
+            return { alreadyUndone: true as const, payment };
+          }
+
+          if (payment.status !== 'COMPLETED') {
+            throw Object.assign(new Error('Only completed payments can be undone'), {
+              statusCode: 409,
+            });
+          }
+
+          if (
+            existingBatch &&
+            payment.purchaseBatchId &&
+            payment.purchaseBatchId !== existingBatch.id
+          ) {
+            throw Object.assign(
+              new Error('This payment belongs to a different purchase entry'),
+              { statusCode: 409 }
+            );
+          }
+
+          const cancelledPayment = await tx.vendorPayment.update({
+            where: { id: payment.id },
+            data: { status: 'CANCELLED' },
+          });
+
+          await recalculateVendorPurchaseEntryStatuses(tx, {
+            vendorId,
+            regionId: targetRegionId,
+          });
+
+          return { alreadyUndone: false as const, payment: cancelledPayment };
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to undo payment';
+        const statusCode =
+          typeof error === 'object' &&
+          error !== null &&
+          'statusCode' in error &&
+          typeof (error as { statusCode?: unknown }).statusCode === 'number'
+            ? (error as { statusCode: number }).statusCode
+            : 500;
+        return NextResponse.json({ error: message }, { status: statusCode });
+      }
+
+      if (paymentResult.alreadyUndone) {
+        return NextResponse.json({
+          alreadyUndone: true,
+          message: 'Payment is already undone',
+          mode: 'payment',
+          payment: paymentResult.payment,
+        });
+      }
+
+      await logActivity({
+        userId: session.user.id,
+        action: ActivityAction.VENDOR_PAYMENT_DELETED,
+        entityType: 'VENDOR_PAYMENT',
+        entityId: paymentResult.payment.id,
+        details: `Undid payment of Rs ${Number(paymentResult.payment.amount).toLocaleString()} for "${vendor.companyName}"${
+          invoiceLabel ? ` • Invoice: ${invoiceLabel}` : ''
+        } • Method: ${paymentResult.payment.method} • Reason: ${reason}`,
+        link: `/vendors/${vendorId}`,
+        regionId,
+        metadata: {
+          vendorId,
+          paymentId: paymentResult.payment.id,
+          purchaseBatchId: existingBatch?.id || paymentResult.payment.purchaseBatchId || null,
+          invoiceNumber: invoiceLabel,
+          amount: Number(paymentResult.payment.amount),
+          method: paymentResult.payment.method,
+          reason,
+          mode: 'payment',
+        },
+      });
+
+      return NextResponse.json({
+        message: 'Payment undone successfully',
+        mode: 'payment',
+        payment: paymentResult.payment,
       });
     }
 

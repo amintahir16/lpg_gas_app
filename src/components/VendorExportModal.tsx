@@ -233,16 +233,18 @@ export default function VendorExportModal({
       });
 
       // Check if we have data to export
-      const hasPurchases = exportType === 'purchases' || exportType === 'both';
-      const hasPayments = exportType === 'payments' || exportType === 'both';
-
-      if (hasPurchases && purchases.length === 0) {
+      if (exportType === 'purchases' && purchases.length === 0) {
         alert('No purchase entries found for the selected date range.');
         return;
       }
 
-      if (hasPayments && payments.length === 0) {
+      if (exportType === 'payments' && payments.length === 0) {
         alert('No payment history found for the selected date range.');
+        return;
+      }
+
+      if (exportType === 'both' && purchases.length === 0 && payments.length === 0) {
+        alert('No purchase entries or payment history found for the selected date range.');
         return;
       }
       const doc = new jsPDF();

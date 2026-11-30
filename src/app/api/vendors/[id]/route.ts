@@ -44,7 +44,7 @@ export async function GET(
         },
         payments: {
           where: regionScope,
-          orderBy: { paymentDate: 'desc' },
+          orderBy: [{ paymentDate: 'desc' }, { createdAt: 'desc' }],
         }
       }
     });

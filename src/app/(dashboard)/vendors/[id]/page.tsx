@@ -170,9 +170,10 @@ export default function VendorDetailPage() {
   const [clearingRecords, setClearingRecords] = useState(false);
   const [clearRecordsError, setClearRecordsError] = useState<string | null>(null);
 
-  // Undo purchase state (admin-only, tracked batches only)
+  // Undo purchase / payment state (admin-only)
   const [showUndoModal, setShowUndoModal] = useState(false);
   const [undoTarget, setUndoTarget] = useState<any | null>(null);
+  const [undoMode, setUndoMode] = useState<'payment' | 'purchase'>('purchase');
   const [undoReason, setUndoReason] = useState('');
   const [undoSubmitting, setUndoSubmitting] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
@@ -738,8 +739,25 @@ export default function VendorDetailPage() {
     });
   };
 
+  const getSortedActivePaymentsForPurchase = (purchase: any) => {
+    if (!purchase || purchase.status === 'CANCELLED') return [];
+    const list = getPaymentsForPurchase(purchase).filter(
+      (p: any) => !p.status || p.status === 'COMPLETED'
+    );
+    return [...list].sort((a: any, b: any) => {
+      const dateDiff =
+        new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime();
+      if (dateDiff !== 0) return dateDiff;
+      return (
+        new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+    });
+  };
+
   const openUndoModal = (purchase: any) => {
+    const activePayments = getSortedActivePaymentsForPurchase(purchase);
     setUndoTarget(purchase);
+    setUndoMode(activePayments.length > 0 ? 'payment' : 'purchase');
     setUndoReason('');
     setUndoError(null);
     setShowUndoModal(true);
@@ -758,9 +776,18 @@ export default function VendorDetailPage() {
     }
     const reason = undoReason.trim();
     if (!reason) {
-      setUndoError('Please provide a reason for undoing this purchase.');
+      setUndoError(
+        undoMode === 'payment'
+          ? 'Please provide a reason for undoing this payment.'
+          : 'Please provide a reason for undoing this purchase.'
+      );
       return;
     }
+
+    const activePayments = getSortedActivePaymentsForPurchase(undoTarget);
+    const effectiveMode =
+      undoMode === 'payment' && activePayments.length > 0 ? 'payment' : 'purchase';
+    const latestPayment = effectiveMode === 'payment' ? activePayments[0] : null;
 
     setUndoSubmitting(true);
     setUndoError(null);
@@ -770,12 +797,21 @@ export default function VendorDetailPage() {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reason }),
+          body: JSON.stringify(
+            effectiveMode === 'payment' && latestPayment
+              ? { mode: 'payment', paymentId: latestPayment.id, reason }
+              : { mode: 'purchase', reason }
+          ),
         }
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(data.error || 'Failed to undo purchase');
+        throw new Error(
+          data.error ||
+          (effectiveMode === 'payment'
+            ? 'Failed to undo payment'
+            : 'Failed to undo purchase')
+        );
       }
 
       setShowUndoModal(false);
@@ -783,11 +819,15 @@ export default function VendorDetailPage() {
       setUndoReason('');
       await fetchVendor();
       await fetchDirectPayments();
-      if (activeTab === 'financial') {
-        await fetchFinancialReport();
-      }
+      await fetchFinancialReport();
     } catch (error) {
-      setUndoError(error instanceof Error ? error.message : 'Failed to undo purchase');
+      setUndoError(
+        error instanceof Error
+          ? error.message
+          : effectiveMode === 'payment'
+            ? 'Failed to undo payment'
+            : 'Failed to undo purchase'
+      );
     } finally {
       setUndoSubmitting(false);
     }
@@ -2895,11 +2935,11 @@ export default function VendorDetailPage() {
                               onClick={() => {
                                 const entryTotal = Number(
                                   purchase.totalPrice ||
-                                    purchase.items?.reduce(
-                                      (sum: number, item: any) => sum + Number(item.totalPrice),
-                                      0
-                                    ) ||
+                                  purchase.items?.reduce(
+                                    (sum: number, item: any) => sum + Number(item.totalPrice),
                                     0
+                                  ) ||
+                                  0
                                 );
                                 const paidForInvoice = getPaymentsForPurchase(purchase)
                                   .reduce((sum: number, payment: any) => sum + Number(payment.allocatedAmount ?? payment.amount ?? 0), 0);
@@ -2919,25 +2959,24 @@ export default function VendorDetailPage() {
                           {isAdminUser &&
                             purchase.status !== 'CANCELLED' &&
                             purchase.purchaseBatch?.status !== 'UNDONE' && (
-                            <Button
-                              onClick={() => openUndoModal(purchase)}
-                              variant="outline"
-                              className="h-7 text-xs px-3 border-amber-300 text-amber-700 hover:bg-amber-50"
-                              size="sm"
-                            >
-                              <ArrowUturnLeftIcon className="h-3 w-3 mr-1" />
-                              Undo
-                            </Button>
-                          )}
+                              <Button
+                                onClick={() => openUndoModal(purchase)}
+                                variant="outline"
+                                className="h-7 text-xs px-3 border-amber-300 text-amber-700 hover:bg-amber-50"
+                                size="sm"
+                              >
+                                <ArrowUturnLeftIcon className="h-3 w-3 mr-1" />
+                                Undo
+                              </Button>
+                            )}
                           <span
-                            className={`px-2 py-0.5 text-xs font-medium rounded-full ${
-                              purchase.status === 'CANCELLED'
-                              ? 'bg-gray-100 text-gray-700'
-                              : purchase.status === 'PAID'
-                              ? 'bg-green-100 text-green-700'
-                              : purchase.status === 'PARTIAL'
-                                ? 'bg-yellow-100 text-yellow-700'
-                                : 'bg-red-100 text-red-700'
+                            className={`px-2 py-0.5 text-xs font-medium rounded-full ${purchase.status === 'CANCELLED'
+                                ? 'bg-gray-100 text-gray-700'
+                                : purchase.status === 'PAID'
+                                  ? 'bg-green-100 text-green-700'
+                                  : purchase.status === 'PARTIAL'
+                                    ? 'bg-yellow-100 text-yellow-700'
+                                    : 'bg-red-100 text-red-700'
                               }`}
                           >
                             {purchase.status === 'CANCELLED' ? 'UNDONE' : purchase.status}
@@ -3053,7 +3092,11 @@ export default function VendorDetailPage() {
 
                       {/* Payments - Show payments specific to this purchase entry */}
                       {(() => {
-                        const purchasePayments = getPaymentsForPurchase(purchase);
+                        const rawPayments = getPaymentsForPurchase(purchase);
+                        const purchasePayments =
+                          purchase.status === 'CANCELLED'
+                            ? rawPayments
+                            : getSortedActivePaymentsForPurchase(purchase);
 
                         return purchasePayments.length > 0 && (
                           <div className="mt-2 pt-2 border-t border-gray-200">
@@ -3078,6 +3121,11 @@ export default function VendorDetailPage() {
                                   </div>
                                 );
                               })}
+                              {purchasePayments.length > 3 && (
+                                <p className="text-[11px] text-gray-400 pt-0.5">
+                                  +{purchasePayments.length - 3} earlier payment{purchasePayments.length - 3 === 1 ? '' : 's'} ({purchasePayments.length} total)
+                                </p>
+                              )}
                             </div>
                           </div>
                         );
@@ -3306,21 +3354,19 @@ export default function VendorDetailPage() {
                         return (
                           <div
                             key={payment.id}
-                            className={`border rounded-lg p-4 transition-all ${
-                              isUndone
+                            className={`border rounded-lg p-4 transition-all ${isUndone
                                 ? 'bg-gray-50/70 border-gray-200 opacity-60'
                                 : 'bg-gradient-to-r from-gray-50 to-blue-50 border-gray-200 hover:shadow-md'
-                            }`}
+                              }`}
                           >
                             <div className="flex items-start justify-between">
                               <div className="flex items-start gap-4">
                                 <div className="flex-shrink-0">
                                   <div
-                                    className={`w-12 h-12 rounded-full flex items-center justify-center ${
-                                      isUndone
+                                    className={`w-12 h-12 rounded-full flex items-center justify-center ${isUndone
                                         ? 'bg-gray-200 text-gray-400'
                                         : 'bg-gradient-to-br from-green-400 to-green-600 text-white shadow-lg'
-                                    }`}
+                                      }`}
                                   >
                                     <BanknotesIcon className="h-6 w-6" />
                                   </div>
@@ -3328,20 +3374,18 @@ export default function VendorDetailPage() {
                                 <div className="flex-1">
                                   <div className="flex items-center gap-3 mb-2">
                                     <h4
-                                      className={`text-xl font-bold ${
-                                        isUndone ? 'text-gray-400 line-through' : 'text-gray-900'
-                                      }`}
+                                      className={`text-xl font-bold ${isUndone ? 'text-gray-400 line-through' : 'text-gray-900'
+                                        }`}
                                     >
                                       {formatCurrency(Number(payment.amount))}
                                     </h4>
                                     <span
-                                      className={`px-3 py-1 text-xs font-semibold rounded-full ${
-                                        isUndone
+                                      className={`px-3 py-1 text-xs font-semibold rounded-full ${isUndone
                                           ? 'bg-gray-100 text-gray-500 border border-gray-200'
                                           : payment.status === 'COMPLETED'
                                             ? 'bg-green-100 text-green-800 border border-green-200'
                                             : 'bg-yellow-100 text-yellow-800 border border-yellow-200'
-                                      }`}
+                                        }`}
                                     >
                                       {isUndone ? 'UNDONE' : payment.status}
                                     </span>
@@ -3387,9 +3431,8 @@ export default function VendorDetailPage() {
 
                                   {payment.description && (
                                     <div
-                                      className={`mt-3 p-3 rounded-lg border ${
-                                        isUndone ? 'bg-gray-50/50 border-gray-200' : 'bg-white border-gray-100'
-                                      }`}
+                                      className={`mt-3 p-3 rounded-lg border ${isUndone ? 'bg-gray-50/50 border-gray-200' : 'bg-white border-gray-100'
+                                        }`}
                                     >
                                       <p className={`text-sm ${isUndone ? 'text-gray-400' : 'text-gray-600'}`}>
                                         <span className={`font-medium ${isUndone ? 'text-gray-400' : 'text-gray-700'}`}>Description:</span>{' '}
@@ -3846,100 +3889,226 @@ export default function VendorDetailPage() {
         </div>
       )}
 
-      {/* Undo Purchase Modal */}
-      {showUndoModal && undoTarget && (
-        <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
-          <div className="relative mx-auto p-6 border border-gray-100 w-full max-w-lg shadow-2xl rounded-xl bg-white animate-in fade-in zoom-in-95 duration-150">
-            <div>
-              <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
-                <h3 className="text-lg font-bold text-gray-900">
-                  Undo Purchase Entry
-                </h3>
-                <button
-                  onClick={() => {
-                    if (undoSubmitting) return;
-                    setShowUndoModal(false);
-                    setUndoTarget(null);
-                    setUndoError(null);
-                  }}
-                  className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
+      {/* Undo Payment / Purchase Modal */}
+      {showUndoModal && undoTarget && (() => {
+        const activePayments = getSortedActivePaymentsForPurchase(undoTarget);
+        const latestPayment = activePayments[0] || null;
+        const isPaymentMode = undoMode === 'payment' && !!latestPayment;
+        const entryTotal = Number(undoTarget.totalPrice || 0);
+        const currentPaid = Number(undoTarget.totalPaid || 0);
+        const latestAllocated = latestPayment
+          ? Number(latestPayment.allocatedAmount ?? latestPayment.amount ?? 0)
+          : 0;
+        const latestFullAmount = latestPayment ? Number(latestPayment.amount || 0) : 0;
+        const isSplitAllocation =
+          isPaymentMode && Math.abs(latestFullAmount - latestAllocated) > 0.01;
+        const remainingPaidAfterUndo = Math.max(0, currentPaid - latestAllocated);
+        const remainingDueAfterUndo = Math.max(0, entryTotal - remainingPaidAfterUndo);
+        const nextStatusAfterUndo =
+          remainingDueAfterUndo <= 10
+            ? 'PAID'
+            : remainingPaidAfterUndo > 0
+              ? 'PARTIAL'
+              : 'PENDING';
 
-              <div className="space-y-3 mb-4">
-                <p className="text-xs text-gray-600">
-                  This will reverse inventory changes, cancel linked payments, and mark the purchase as undone.
-                  The record remains visible for audit history.
-                </p>
-                <div className="rounded-lg border border-gray-200 bg-gray-50 p-3.5 text-xs space-y-1.5">
-                  <div className="flex justify-between gap-3">
-                    <span className="text-gray-500">Invoice</span>
-                    <span className="font-semibold text-gray-900">{undoTarget.invoiceNumber || 'N/A'}</span>
+        return (
+          <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+            <div className="relative mx-auto p-6 border border-gray-100 w-full max-w-lg shadow-2xl rounded-xl bg-white animate-in fade-in zoom-in-95 duration-150">
+              <div>
+                <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+                  <div>
+                    <h3 className="text-lg font-bold text-gray-900">
+                      {isPaymentMode
+                        ? `Undo Latest Payment${activePayments.length > 1 ? ` (${activePayments.length} of ${activePayments.length})` : ''}`
+                        : 'Undo Purchase Entry'}
+                    </h3>
+                    <p className="text-[11px] font-medium text-amber-700 mt-0.5">
+                      {isPaymentMode
+                        ? 'Step-by-step undo: reversing latest payment only'
+                        : 'Full entry undo: reversing inventory & entry'}
+                    </p>
                   </div>
-                  <div className="flex justify-between gap-3">
-                    <span className="text-gray-500">Amount</span>
-                    <span className="font-semibold text-gray-900">
-                      {formatCurrency(Number(undoTarget.totalPrice || 0))}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-3">
-                    <span className="text-gray-500">Date</span>
-                    <span className="font-semibold text-gray-900">{formatDateTime(undoTarget.purchaseDate)}</span>
-                  </div>
+                  <button
+                    onClick={() => {
+                      if (undoSubmitting) return;
+                      setShowUndoModal(false);
+                      setUndoTarget(null);
+                      setUndoError(null);
+                    }}
+                    className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Reason for undo *
-                  </label>
-                  <textarea
-                    value={undoReason}
-                    onChange={(e) => setUndoReason(e.target.value)}
-                    rows={3}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                    placeholder="e.g. Wrong quantity entered"
+
+                <div className="space-y-3 mb-4">
+                  {isPaymentMode ? (
+                    <>
+                      <p className="text-xs text-gray-600">
+                        {activePayments.length > 1
+                          ? `This will cancel only the latest payment below. The purchase entry, inventory, and your other ${activePayments.length - 1} payment${activePayments.length - 1 === 1 ? '' : 's'} will stay intact.`
+                          : 'This will cancel the payment below. The purchase entry and inventory will stay intact.'}
+                      </p>
+                      <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3.5 text-xs space-y-1.5">
+                        <div className="flex justify-between gap-3">
+                          <span className="text-gray-500">Undoing</span>
+                          <span className="font-semibold text-amber-800">Latest Payment</span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-gray-500">Invoice</span>
+                          <span className="font-semibold text-gray-900">{undoTarget.invoiceNumber || 'N/A'}</span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-gray-500">Payment Amount</span>
+                          <span className="font-semibold text-gray-900">
+                            {formatCurrency(latestFullAmount)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-gray-500">Method</span>
+                          <span className="font-semibold text-gray-900">
+                            {formatWalletLabel(latestPayment.method)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-gray-500">Payment Date</span>
+                          <span className="font-semibold text-gray-900">
+                            {formatDateTime(latestPayment.paymentDate)}
+                          </span>
+                        </div>
+                        <div className="pt-1.5 mt-1.5 border-t border-amber-200/70 flex justify-between gap-3">
+                          <span className="text-gray-500">After Undo</span>
+                          <span className="font-semibold text-gray-900">
+                            Paid {formatCurrency(remainingPaidAfterUndo)} • Status: {nextStatusAfterUndo}
+                          </span>
+                        </div>
+                      </div>
+                      {isSplitAllocation && (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                          Note: This {formatCurrency(latestFullAmount)} direct payment also covered other entries ({formatCurrency(latestAllocated)} applied here). Undoing it cancels the full payment.
+                        </p>
+                      )}
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={undoSubmitting}
+                          onClick={() => {
+                            setUndoMode('purchase');
+                            setUndoError(null);
+                          }}
+                          className="text-[11px] font-medium text-gray-500 hover:text-red-600 underline underline-offset-2 transition-colors"
+                        >
+                          Or undo entire purchase entry instead →
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs text-gray-600">
+                        {activePayments.length > 0
+                          ? `This will reverse inventory changes, cancel all ${activePayments.length} linked payment${activePayments.length === 1 ? '' : 's'}, and mark the purchase as undone. The record remains visible for audit history.`
+                          : 'No active payments remain on this entry. This will reverse inventory changes and mark the purchase as undone. The record remains visible for audit history.'}
+                      </p>
+                      <div className="rounded-lg border border-gray-200 bg-gray-50 p-3.5 text-xs space-y-1.5">
+                        <div className="flex justify-between gap-3">
+                          <span className="text-gray-500">Undoing</span>
+                          <span className="font-semibold text-red-700">Entire Purchase Entry</span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-gray-500">Invoice</span>
+                          <span className="font-semibold text-gray-900">{undoTarget.invoiceNumber || 'N/A'}</span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-gray-500">Purchase Amount</span>
+                          <span className="font-semibold text-gray-900">
+                            {formatCurrency(entryTotal)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-3">
+                          <span className="text-gray-500">Date</span>
+                          <span className="font-semibold text-gray-900">{formatDateTime(undoTarget.purchaseDate)}</span>
+                        </div>
+                      </div>
+                      {activePayments.length > 0 && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            disabled={undoSubmitting}
+                            onClick={() => {
+                              setUndoMode('payment');
+                              setUndoError(null);
+                            }}
+                            className="text-[11px] font-medium text-amber-700 hover:text-amber-800 underline underline-offset-2 transition-colors"
+                          >
+                            ← Back to undo latest payment only
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">
+                      Reason for undo *
+                    </label>
+                    <textarea
+                      value={undoReason}
+                      onChange={(e) => setUndoReason(e.target.value)}
+                      rows={3}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      placeholder={
+                        isPaymentMode
+                          ? 'e.g. Wrong payment amount or method entered'
+                          : 'e.g. Wrong quantity entered'
+                      }
+                      disabled={undoSubmitting}
+                    />
+                  </div>
+                  {undoError && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                      {undoError}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex gap-3 justify-end pt-3 border-t border-gray-100">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-9 px-4 text-xs font-medium"
                     disabled={undoSubmitting}
-                  />
+                    onClick={() => {
+                      setShowUndoModal(false);
+                      setUndoTarget(null);
+                      setUndoError(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className={`h-9 px-4 text-xs font-medium text-white shadow-sm ${isPaymentMode
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-red-600 hover:bg-red-700'
+                      }`}
+                    disabled={undoSubmitting || !undoReason.trim()}
+                    onClick={handleUndoPurchase}
+                  >
+                    {undoSubmitting
+                      ? 'Undoing...'
+                      : isPaymentMode
+                        ? 'Undo Latest Payment'
+                        : 'Confirm Undo Purchase'}
+                  </Button>
                 </div>
-                {undoError && (
-                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                    {undoError}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex gap-3 justify-end pt-3 border-t border-gray-100">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-9 px-4 text-xs font-medium"
-                  disabled={undoSubmitting}
-                  onClick={() => {
-                    setShowUndoModal(false);
-                    setUndoTarget(null);
-                    setUndoError(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-9 px-4 text-xs font-medium bg-amber-600 hover:bg-amber-700 text-white shadow-sm"
-                  disabled={undoSubmitting || !undoReason.trim()}
-                  onClick={handleUndoPurchase}
-                >
-                  {undoSubmitting ? 'Undoing...' : 'Confirm Undo'}
-                </Button>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {confirmDialog}
     </div>
