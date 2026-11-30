@@ -19,6 +19,11 @@ import {
   type BankLedgerSource,
 } from '@/lib/bank-ledger';
 import { formatB2bItemCylinderLabel } from '@/lib/b2b-transaction-item-variant';
+import {
+  isOwnerCapitalNote,
+  isOwnerDrawingNote,
+  stripEquityTag,
+} from '@/lib/equity-calc';
 
 function matchesMethod(raw: string | null | undefined, method: string): boolean {
   if (!raw || !method) return false;
@@ -749,6 +754,8 @@ export async function buildBankLedgerEntries(
       null;
 
     if (movement.type === 'DEPOSIT' && matchesMethod(movement.toMethod, method)) {
+      const isCapitalDeposit = isOwnerCapitalNote(movement.notes);
+      const cleanNote = stripEquityTag(movement.notes);
       entries.push({
         id: `deposit-${movement.id}`,
         source: 'BANK_DEPOSIT',
@@ -761,10 +768,10 @@ export async function buildBankLedgerEntries(
         recordedBy,
         regionId: movement.regionId || null,
         regionName: movement.region?.name || null,
-        details: movement.notes || 'Manual deposit',
+        details: cleanNote || (isCapitalDeposit ? 'Owner Capital Put In' : 'Manual deposit'),
         reference: null,
-        notes: movement.notes,
-        typeDetail: 'Add amount to bank',
+        notes: cleanNote || null,
+        typeDetail: isCapitalDeposit ? 'Owner capital put into wallet' : 'Add amount to bank',
       });
       continue;
     }
@@ -816,6 +823,8 @@ export async function buildBankLedgerEntries(
     }
 
     if (movement.type === 'WITHDRAWAL' && matchesMethod(movement.fromMethod, method)) {
+      const isOwnerWithdrawal = isOwnerDrawingNote(movement.notes);
+      const cleanNote = stripEquityTag(movement.notes);
       entries.push({
         id: `withdrawal-${movement.id}`,
         source: 'BANK_WITHDRAWAL',
@@ -828,10 +837,10 @@ export async function buildBankLedgerEntries(
         recordedBy,
         regionId: movement.regionId || null,
         regionName: movement.region?.name || null,
-        details: movement.notes || 'Withdrawn from wallet',
+        details: cleanNote || (isOwnerWithdrawal ? 'Owner Drawing' : 'Withdrawn from wallet'),
         reference: null,
-        notes: movement.notes,
-        typeDetail: 'Withdraw from wallet',
+        notes: cleanNote || null,
+        typeDetail: isOwnerWithdrawal ? 'Owner drawing from wallet' : 'Withdraw from wallet',
       });
     }
   }

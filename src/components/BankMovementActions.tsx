@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useSession } from 'next-auth/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CustomSelect } from '@/components/ui/select-custom';
@@ -34,8 +35,11 @@ export function BankMovementActions({
   lockedMethod,
   defaultMethod,
 }: BankMovementActionsProps) {
+  const { data: session } = useSession();
+  const isSuperAdmin = session?.user?.role === 'SUPER_ADMIN';
   const { options, wallets } = usePaymentWallets();
   const [mode, setMode] = useState<ModalMode>(null);
+  const [countInEquity, setCountInEquity] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,6 +88,7 @@ export function BankMovementActions({
             amount,
             date: movementDate,
             notes: notes || null,
+            countInEquity: isSuperAdmin ? countInEquity : false,
           }
         : mode === 'transfer'
           ? {
@@ -100,6 +105,7 @@ export function BankMovementActions({
               amount,
               date: movementDate,
               notes: notes || null,
+              countInEquity: isSuperAdmin ? countInEquity : false,
             };
 
     try {
@@ -157,6 +163,7 @@ export function BankMovementActions({
           size="sm"
           onClick={() => {
             setError(null);
+            setCountInEquity(true);
             setMode('deposit');
           }}
           className="h-8 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
@@ -181,6 +188,7 @@ export function BankMovementActions({
           variant="outline"
           onClick={() => {
             setError(null);
+            setCountInEquity(true);
             setMode('withdrawal');
           }}
           className="h-8 text-xs font-semibold border-rose-200 text-rose-700 hover:bg-rose-50"
@@ -371,6 +379,37 @@ export function BankMovementActions({
                   />
                 </div>
               </div>
+
+              {isSuperAdmin && (mode === 'deposit' || mode === 'withdrawal') && (
+                <label
+                  className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 cursor-pointer transition-colors ${
+                    countInEquity
+                      ? mode === 'deposit'
+                        ? 'border-emerald-200 bg-emerald-50/70'
+                        : 'border-rose-200 bg-rose-50/70'
+                      : 'border-gray-200 bg-gray-50/60'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={countInEquity}
+                    onChange={(e) => setCountInEquity(e.target.checked)}
+                    className="mt-0.5 h-3.5 w-3.5 rounded border-gray-300 text-slate-900 focus:ring-slate-900"
+                  />
+                  <div className="leading-snug">
+                    <div className="text-xs font-semibold text-gray-900">
+                      {mode === 'deposit'
+                        ? 'Count as Owner Capital Put In'
+                        : 'Count as Owner Drawing (Withdrawal)'}
+                    </div>
+                    <div className="text-[11px] text-gray-600">
+                      {mode === 'deposit'
+                        ? 'Updates wallet balance AND adds to Owner Capital Put In in Business Equity.'
+                        : 'Updates wallet balance AND records under Owner Drawings in Business Equity.'}
+                    </div>
+                  </div>
+                </label>
+              )}
 
               <div className="space-y-1">
                 <label className="text-[9px] font-bold text-gray-400 uppercase tracking-widest block">

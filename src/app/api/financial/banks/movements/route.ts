@@ -9,6 +9,11 @@ import {
 } from '@/lib/payment-methods';
 import { resolveFinancialPeriod, combineLocalDateAndTime } from '@/lib/financial-period';
 import { userDisplayName } from '@/lib/bank-ledger';
+import {
+  formatOwnerCapitalNote,
+  isOwnerCapitalNote,
+  isOwnerDrawingNote,
+} from '@/lib/equity-calc';
 
 type MovementType = 'DEPOSIT' | 'TRANSFER' | 'WITHDRAWAL';
 
@@ -87,7 +92,15 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const typeRaw = String(body.type || '').toUpperCase() as MovementType;
     const amount = Number(body.amount);
-    const notes = typeof body.notes === 'string' ? body.notes.trim() || null : null;
+    const rawNotes = typeof body.notes === 'string' ? body.notes.trim() || null : null;
+    const countInEquity =
+      Boolean(body.countInEquity) && auth.session.user.role === 'SUPER_ADMIN';
+    let notes = rawNotes;
+    if (countInEquity && typeRaw === 'DEPOSIT' && !isOwnerCapitalNote(rawNotes)) {
+      notes = formatOwnerCapitalNote('CAPITAL_INJECTION', rawNotes);
+    } else if (countInEquity && typeRaw === 'WITHDRAWAL' && !isOwnerDrawingNote(rawNotes)) {
+      notes = formatOwnerCapitalNote('OWNER_DRAWING', rawNotes);
+    }
     const movementDate = parseMovementDate(body.date || body.movementDate, body.time);
 
     if (typeRaw !== 'DEPOSIT' && typeRaw !== 'TRANSFER' && typeRaw !== 'WITHDRAWAL') {

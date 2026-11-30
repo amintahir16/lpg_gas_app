@@ -9,6 +9,7 @@ import {
   UserGroupIcon,
   ArrowRightIcon,
   BuildingLibraryIcon,
+  ScaleIcon,
 } from '@heroicons/react/24/outline';
 import { Button } from '@/components/ui/button';
 import {
@@ -40,11 +41,27 @@ interface FinancialSummary {
   label?: string;
 }
 
+interface EquityOverview {
+  regionName: string;
+  calculation: {
+    totalAssets: number;
+    totalLiabilities: number;
+    totalEquity: number;
+    capitalTracker: {
+      capitalPutIn: number;
+      netOwnerCapital: number;
+      retainedProfit: number;
+    };
+  };
+}
+
 export default function FinancialPage() {
   const router = useRouter();
   const { data: session } = useSession();
   const [summary, setSummary] = useState<FinancialSummary | null>(null);
+  const [equity, setEquity] = useState<EquityOverview | null>(null);
   const [loading, setLoading] = useState(true);
+  const [equityLoading, setEquityLoading] = useState(false);
   const [period, setPeriod] = useState<FinancialPeriodMode>('month');
   const [date, setDate] = useState(todayLocalDate);
   const [month, setMonth] = useState(new Date().getMonth() + 1);
@@ -73,6 +90,34 @@ export default function FinancialPage() {
   useEffect(() => {
     fetchSummary();
   }, [period, date, month, year]);
+
+  useEffect(() => {
+    if (isSuperAdmin) {
+      fetchEquity();
+    }
+  }, [isSuperAdmin]);
+
+  const fetchEquity = async () => {
+    try {
+      setEquityLoading(true);
+      const response = await fetch('/api/financial/equity');
+      if (response.ok) {
+        const data = await response.json();
+        setEquity(data);
+      }
+    } catch (error) {
+      console.error('Error fetching business equity:', error);
+    } finally {
+      setEquityLoading(false);
+    }
+  };
+
+  const refreshAllFinancial = () => {
+    fetchSummary();
+    if (isSuperAdmin) {
+      fetchEquity();
+    }
+  };
 
   const fetchSummary = async () => {
     try {
@@ -232,6 +277,80 @@ export default function FinancialPage() {
         ))}
       </div>
 
+      {/* BUSINESS EQUITY (Super Admin Only — All-Time Live Net Worth) */}
+      {isSuperAdmin && (
+        <button
+          type="button"
+          onClick={() => router.push('/financial/equity')}
+          className="w-full text-left group relative overflow-hidden rounded-2xl p-6 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white transition-all duration-300 hover:shadow-xl hover:-translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-slate-700"
+        >
+          <div className="absolute -right-10 -bottom-10 w-44 h-44 rounded-full bg-emerald-400/10 blur-2xl pointer-events-none" />
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase text-slate-300">
+                  <ScaleIcon className="w-4 h-4 text-emerald-400" />
+                  Business Equity (Net Worth)
+                </span>
+                <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200 border border-white/10">
+                  Live Snapshot • {equity?.regionName || 'All Time'}
+                </span>
+              </div>
+              <div className="text-3xl font-extrabold text-white">
+                {equityLoading && !equity ? (
+                  <div className="h-9 w-48 bg-white/15 rounded-lg animate-pulse" />
+                ) : (
+                  formatCurrency(equity?.calculation.totalEquity ?? 0)
+                )}
+              </div>
+              <p className="text-xs sm:text-sm text-slate-300">
+                Total business money currently inside wallets, cylinder shells, full gas stock, accessories &amp; receivables minus liabilities
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 lg:gap-6">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-left">
+                <div className="rounded-xl bg-white/10 px-3.5 py-2 border border-white/10">
+                  <div className="text-[11px] text-slate-300">Assets</div>
+                  <div className="text-sm font-bold text-emerald-300">
+                    {formatCurrency(equity?.calculation.totalAssets ?? 0)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white/10 px-3.5 py-2 border border-white/10">
+                  <div className="text-[11px] text-slate-300">Liabilities</div>
+                  <div className="text-sm font-bold text-rose-300">
+                    {formatCurrency(equity?.calculation.totalLiabilities ?? 0)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white/10 px-3.5 py-2 border border-white/10">
+                  <div className="text-[11px] text-slate-300">Net Owner Capital</div>
+                  <div className="text-sm font-bold text-white">
+                    {formatCurrency(equity?.calculation.capitalTracker.netOwnerCapital ?? 0)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white/10 px-3.5 py-2 border border-white/10">
+                  <div className="text-[11px] text-slate-300">Retained Growth</div>
+                  <div
+                    className={`text-sm font-bold ${
+                      (equity?.calculation.capitalTracker.retainedProfit ?? 0) >= 0
+                        ? 'text-emerald-300'
+                        : 'text-rose-300'
+                    }`}
+                  >
+                    {formatCurrency(equity?.calculation.capitalTracker.retainedProfit ?? 0)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 text-slate-200 group-hover:text-white transition-colors shrink-0">
+                <span className="text-xs font-semibold">Equity &amp; Capital Details</span>
+                <ArrowRightIcon className="w-4 h-4 group-hover:translate-x-1 transition-transform duration-300" />
+              </div>
+            </div>
+          </div>
+        </button>
+      )}
+
       {/* BANKS — net by payment method + deposits/transfers + Manage Wallets */}
       <div className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between pb-2 border-b border-gray-100">
@@ -252,7 +371,7 @@ export default function FinancialPage() {
               <BuildingLibraryIcon className="w-4 h-4 mr-1.5 text-blue-600" />
               Manage Wallets
             </Button>
-            <BankMovementActions onSaved={fetchSummary} />
+            <BankMovementActions onSaved={refreshAllFinancial} />
           </div>
         </div>
 
@@ -272,7 +391,7 @@ export default function FinancialPage() {
       <WalletManagementModal
         isOpen={isWalletModalOpen}
         onClose={() => setIsWalletModalOpen(false)}
-        onChanged={fetchSummary}
+        onChanged={refreshAllFinancial}
       />
     </div>
   );

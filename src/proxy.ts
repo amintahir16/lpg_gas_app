@@ -49,7 +49,9 @@ const routePermissions = {
         '/financial/revenue',
         '/api/financial/revenue',
         '/financial/profit',
-        '/api/financial/profit'
+        '/api/financial/profit',
+        '/financial/equity',
+        '/api/financial/equity'
     ],
 
     // Carve-outs from `superAdminOnly` that ADMIN may still access (if any).
