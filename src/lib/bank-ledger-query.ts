@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db';
 import { regionScopedWhere } from '@/lib/region';
 import { billDiscountAmount } from '@/lib/b2b-bill-discount';
+import { vendorNonDiscountPaymentWhere } from '@/lib/vendor-balance-discount';
 import {
   buildPaymentMethodTotals,
   emptyPaymentMethodTotals,
@@ -215,6 +216,7 @@ export async function buildBankLedgerEntries(
       where: {
         paymentDate: { gte: startDate, lte: endDate },
         status: 'COMPLETED',
+        ...vendorNonDiscountPaymentWhere(),
         ...stringPaymentMethodWhere('method', method),
         ...txRegionScope,
       },
@@ -996,6 +998,7 @@ export async function getAllWalletsOpeningNets(params: {
       where: {
         paymentDate: dateFilter,
         status: 'COMPLETED',
+        ...vendorNonDiscountPaymentWhere(),
         ...txRegionScope,
       },
       _sum: { amount: true },
@@ -1283,6 +1286,7 @@ export async function sumBankLedgerInOut(params: {
       where: {
         paymentDate: dateFilter,
         status: 'COMPLETED',
+        ...vendorNonDiscountPaymentWhere(),
         ...stringPaymentMethodWhere('method', method),
         ...txRegionScope,
       },

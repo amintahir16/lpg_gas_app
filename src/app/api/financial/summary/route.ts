@@ -8,6 +8,7 @@ import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { billDiscountAmount, discountOnce } from '@/lib/b2b-bill-discount';
+import { vendorNonDiscountPaymentWhere } from '@/lib/vendor-balance-discount';
 import {
   b2bBalanceDiscountWhere,
   balanceDiscountProfitDeduction,
@@ -287,6 +288,7 @@ export async function GET(request: NextRequest) {
                 where: {
                     paymentDate: { gte: startDate, lte: endDate },
                     status: 'COMPLETED',
+                    ...vendorNonDiscountPaymentWhere(),
                     ...txRegionScope,
                 },
                 _sum: { amount: true },

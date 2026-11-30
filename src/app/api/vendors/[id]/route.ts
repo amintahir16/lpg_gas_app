@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getActiveRegionId, regionScopedWhere, belongsToActiveRegion } from '@/lib/region';
 import { ActivityAction, logActivity } from '@/lib/activityLogger';
+import { partitionVendorPayments } from '@/lib/vendor-balance-discount';
 
 export async function GET(
   request: NextRequest,
@@ -70,18 +71,19 @@ export async function GET(
     // Calculate purchase-related payments (simplified since purchase_entries don't have payments relation)
     const totalPurchasePayments = 0; // Purchase entries don't have direct payment relations
 
-    // Calculate active direct payments (completed only)
+    // Calculate active direct payments (completed only), separating cash payments from balance discounts
     const activePayments = vendor.payments.filter((p) => p.status === 'COMPLETED');
-    const totalDirectPayments = activePayments.reduce(
-      (sum, payment) => sum + Number(payment.amount),
-      0
-    );
+    const {
+      cashPaidTotal,
+      discountTotal,
+      settledTotal,
+    } = partitionVendorPayments(activePayments);
 
-    // Total payments = purchase payments + direct payments
-    const totalPaid = totalPurchasePayments + totalDirectPayments;
+    // Total payments = purchase payments + direct payments (including balance discounts for net settlement)
+    const totalPaid = totalPurchasePayments + settledTotal;
 
-    // Outstanding balance = total payments - total purchases
-    // Negative = vendor owes you, Positive = you owe vendor
+    // Outstanding balance = (cash payments + discounts) - total purchases
+    // Negative = you owe vendor, Positive = vendor owes you
     const outstandingBalance = totalPaid - totalPurchases;
 
     return NextResponse.json({
@@ -89,13 +91,15 @@ export async function GET(
         ...vendor,
         financialSummary: {
           totalPurchases,
-          totalPaid,
+          totalPaid: cashPaidTotal,
+          totalDiscounts: discountTotal,
+          totalSettled: totalPaid,
           outstandingBalance,
-          cashIn: totalPaid,
+          cashIn: cashPaidTotal,
           cashOut: totalPurchases,
           netBalance: outstandingBalance,
           purchasePayments: totalPurchasePayments,
-          directPayments: totalDirectPayments
+          directPayments: cashPaidTotal
         }
       }
     });

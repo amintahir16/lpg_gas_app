@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getActiveRegionId, regionScopedWhere, belongsToActiveRegion } from '@/lib/region';
 import { ActivityAction, logActivity } from '@/lib/activityLogger';
+import { partitionVendorPayments } from '@/lib/vendor-balance-discount';
 
 // GET all vendors or filter by category
 // NOTE: Vendor entities are REGION-SCOPED — each region (branch) owns its own
@@ -56,7 +57,10 @@ export async function GET(request: NextRequest) {
             ...regionScope,
           },
           select: {
-            amount: true
+            amount: true,
+            method: true,
+            reference: true,
+            status: true,
           }
         }
       },
@@ -68,19 +72,16 @@ export async function GET(request: NextRequest) {
       const totalPurchases = vendor.purchase_entries
         .filter((p) => p.status !== 'CANCELLED')
         .reduce((sum, p) => sum + Number(p.totalPrice), 0);
-      
-      // Calculate all payments (direct payments to vendor)
-      const totalPaid = vendor.payments.reduce(
-        (sum, payment) => sum + Number(payment.amount),
-        0
-      );
 
-      const totalBalance = totalPurchases - totalPaid;
+      const { cashPaidTotal, discountTotal, settledTotal } = partitionVendorPayments(vendor.payments);
+
+      const totalBalance = totalPurchases - settledTotal;
 
       return {
         ...vendor,
         totalPurchases,
-        totalPaid,
+        totalPaid: cashPaidTotal,
+        totalDiscounts: discountTotal,
         totalBalance,
         purchase_entries: undefined,
         payments: undefined

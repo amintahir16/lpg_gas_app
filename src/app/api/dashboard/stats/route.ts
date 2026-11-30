@@ -18,6 +18,7 @@ import { isOpeningDuesSaleItem, isOpeningDuesTransaction } from '@/lib/b2b-openi
 import { resolveFinancialPeriod, type FinancialPeriodMode } from '@/lib/financial-period';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { billDiscountAmount } from '@/lib/b2b-bill-discount';
+import { vendorNonDiscountPaymentWhere } from '@/lib/vendor-balance-discount';
 import {
   b2bBalanceDiscountWhere,
   balanceDiscountProfitDeduction,
@@ -431,6 +432,7 @@ export async function GET(request: NextRequest) {
         where: {
           paymentDate: { gte: startDate, lte: endDate },
           status: 'COMPLETED',
+          ...vendorNonDiscountPaymentWhere(),
           ...regionScope,
         },
         _sum: { amount: true }
@@ -480,6 +482,7 @@ export async function GET(request: NextRequest) {
             where: {
               paymentDate: { gte: startDate, lte: endDate },
               status: 'COMPLETED',
+              ...vendorNonDiscountPaymentWhere(),
               ...regionScope,
               vendor: {
                 NOT: {

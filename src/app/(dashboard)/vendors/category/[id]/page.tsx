@@ -28,6 +28,7 @@ interface Vendor {
   address?: string;
   totalPurchases: number;
   totalPaid: number;
+  totalDiscounts?: number;
   totalBalance: number;
   createdAt: string;
 }
@@ -451,6 +452,11 @@ export default function CategoryVendorsPage() {
                       <div className="text-sm font-bold text-green-600">
                         {formatCurrency(vendor.totalPaid)}
                       </div>
+                      {(vendor.totalDiscounts || 0) > 0 && (
+                        <div className="text-[10px] text-emerald-700 font-medium">
+                          + {formatCurrency(vendor.totalDiscounts || 0)} disc.
+                        </div>
+                      )}
                     </div>
                     <div>
                       <div className="text-[10px] text-gray-500 font-medium uppercase tracking-tight mb-0.5">Balance</div>

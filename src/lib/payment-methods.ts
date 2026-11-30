@@ -106,6 +106,7 @@ const LEGACY_LABELS: Record<string, string> = {
   BANK_TRANSFER: 'Bank Transfer',
   EASYPAISA: 'Easypaisa',
   JAZZ_CASH: 'Jazz Cash',
+  BALANCE_DISCOUNT: 'Balance Discount',
   CHECK: 'Check',
   CREDIT_CARD: 'Credit Card',
   DEBIT_CARD: 'Debit Card',

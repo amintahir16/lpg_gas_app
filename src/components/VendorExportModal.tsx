@@ -8,6 +8,8 @@ import { DocumentArrowDownIcon, CalendarIcon, ShareIcon } from '@heroicons/react
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { sharePdfBlob, downloadPdfBlob } from '@/lib/sharePdf';
+import { formatPaymentMethodLabel } from '@/lib/payment-methods';
+import { partitionVendorPayments } from '@/lib/vendor-balance-discount';
 
 interface VendorExportModalProps {
   isOpen: boolean;
@@ -499,7 +501,7 @@ export default function VendorExportModal({
           const paymentData = payments.map((payment, index) => [
             index + 1,
             formatDate(payment.paymentDate),
-            payment.method || 'CASH',
+            formatPaymentMethodLabel(payment.method || 'CASH'),
             formatCurrencyForPDF(Number(payment.amount)),
             payment.reference || 'N/A',
             payment.status || 'COMPLETED',
@@ -592,7 +594,8 @@ export default function VendorExportModal({
       const totalOut = purchases
         .filter((p) => p.status !== 'UNDONE')
         .reduce((sum, p) => sum + Number(p.totalPrice), 0);
-      const totalIn = payments.reduce((sum, p) => sum + Number(p.amount), 0);
+      const { cashPaidTotal, discountTotal, settledTotal } = partitionVendorPayments(payments);
+      const totalIn = settledTotal;
 
       doc.setTextColor(0, 0, 0);
       doc.setFontSize(12);
@@ -610,13 +613,16 @@ export default function VendorExportModal({
       doc.setTextColor(231, 76, 60); // Red color
       doc.text(`Rs ${formatCurrencyForPDF(Math.round(totalOut))}`, pageWidth - 25, yPosition + 32, { align: 'right' });
 
-      // Total In (Payments)
+      // Total In (Payments + Discounts)
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(0, 0, 0);
-      doc.text('Total In (+) [Payments]:', 25, yPosition + 42);
+      doc.text(discountTotal > 0 ? 'Total In (+) [Cash + Discounts]:' : 'Total In (+) [Payments]:', 25, yPosition + 42);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(39, 174, 96); // Green color
-      doc.text(`Rs ${formatCurrencyForPDF(Math.round(totalIn))}`, pageWidth - 25, yPosition + 42, { align: 'right' });
+      const cashInLabel = discountTotal > 0
+        ? `Rs ${formatCurrencyForPDF(Math.round(cashPaidTotal))} + Disc. Rs ${formatCurrencyForPDF(Math.round(discountTotal))}`
+        : `Rs ${formatCurrencyForPDF(Math.round(totalIn))}`;
+      doc.text(cashInLabel, pageWidth - 25, yPosition + 42, { align: 'right' });
 
       // Net Balance (Outstanding)
       const displayBalance = totalOut - totalIn;

@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth/next';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
+import { partitionVendorPayments } from '@/lib/vendor-balance-discount';
 
 export async function GET(
   request: NextRequest,
@@ -115,17 +116,15 @@ export async function GET(
     // that are linked to these purchase entries via invoice numbers or other means
     const purchasePayments = 0; // Will be calculated from VendorPayment records
 
-    // Calculate direct payments
-    const directPaymentsTotal = directPayments.reduce(
-      (sum, payment) => sum + Number(payment.amount),
-      0
-    );
+    // Calculate direct cash payments vs balance discounts
+    const periodPayments = partitionVendorPayments(directPayments);
 
-    // Total payments = purchase payments + direct payments
-    const totalPayments = purchasePayments + directPaymentsTotal;
+    // Total payments = purchase payments + direct cash payments
+    const totalPayments = purchasePayments + periodPayments.cashPaidTotal;
 
-    // Calculate period outstanding balance (period payments - period purchases)
-    const periodOutstandingBalance = totalPayments - totalPurchases;
+    // Calculate period outstanding balance ((period payments + discounts) - period purchases)
+    const periodOutstandingBalance =
+      (purchasePayments + periodPayments.settledTotal) - totalPurchases;
 
     // Get overall balance (all time, region-scoped)
     const allPurchases = await prisma.purchaseEntry.findMany({
@@ -141,12 +140,12 @@ export async function GET(
 
     // Get all direct payments (all time, region-scoped)
     const allDirectPayments = await prisma.vendorPayment.findMany({
-      where: { 
+      where: {
         vendorId: id,
         status: 'COMPLETED',
         ...regionScope,
       },
-      select: { amount: true }
+      select: { amount: true, method: true, reference: true, status: true }
     });
 
     // Calculate total purchases (all time)
@@ -158,27 +157,27 @@ export async function GET(
     // Calculate all purchase-related payments (from VendorPayment records)
     const allPurchasePayments = 0; // Will be calculated from VendorPayment records
 
-    // Calculate all direct payments
-    const allTimeDirectPayments = allDirectPayments.reduce(
-      (sum, payment) => sum + Number(payment.amount),
-      0
-    );
+    // Calculate all direct cash payments + discounts
+    const allTimePayments = partitionVendorPayments(allDirectPayments);
 
-    // Overall balance = (purchase payments + direct payments) - total purchases
-    const overallBalance = (allPurchasePayments + allTimeDirectPayments) - allTimeTotalPurchases;
+    // Overall balance = (purchase payments + direct cash payments + balance discounts) - total purchases
+    const overallBalance =
+      (allPurchasePayments + allTimePayments.settledTotal) - allTimeTotalPurchases;
 
     const report = {
       period,
       startDate,
       endDate,
       cashOut: totalPurchases, // Money going out (purchases)
-      cashIn: totalPayments,   // Money coming in (payments made)
+      cashIn: totalPayments,   // Cash money paid out (excludes non-cash balance discounts)
+      totalDiscounts: allTimePayments.discountTotal,
+      periodDiscounts: periodPayments.discountTotal,
       netBalance: overallBalance,
       periodBalance: periodOutstandingBalance,
       totalPurchases,
       totalPayments,
       purchasePayments: purchasePayments,
-      directPayments: directPaymentsTotal,
+      directPayments: periodPayments.cashPaidTotal,
       outstandingBalance: overallBalance, // Use overall balance for outstanding
       purchaseCount: purchases.length,
       directPaymentCount: directPayments.length

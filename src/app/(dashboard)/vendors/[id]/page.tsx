@@ -21,7 +21,14 @@ import {
   ExclamationTriangleIcon,
   XMarkIcon,
   EllipsisVerticalIcon,
+  TagIcon,
 } from '@heroicons/react/24/outline';
+import {
+  isVendorBalanceDiscountPayment,
+  VENDOR_BALANCE_DISCOUNT_METHOD,
+  VENDOR_BALANCE_DISCOUNT_REF,
+  vendorBalanceDiscountDescription,
+} from '@/lib/vendor-balance-discount';
 import VendorPaymentModal from '@/components/VendorPaymentModal';
 import VendorExportModal from '@/components/VendorExportModal';
 import { generateCylinderTypeFromCapacity } from '@/lib/cylinder-utils';
@@ -64,6 +71,8 @@ interface Vendor {
   financialSummary: {
     totalPurchases: number;
     totalPaid: number;
+    totalDiscounts?: number;
+    totalSettled?: number;
     outstandingBalance: number;
     cashIn: number;
     cashOut: number;
@@ -178,6 +187,21 @@ export default function VendorDetailPage() {
   // Undo purchase / payment state (admin-only)
   const [showUndoModal, setShowUndoModal] = useState(false);
   const [undoTarget, setUndoTarget] = useState<any | null>(null);
+
+  // Vendor net-balance discount modal state (Gas Purchase vendors when You Owe > 0)
+  const [showBalanceDiscountModal, setShowBalanceDiscountModal] = useState(false);
+  const [balanceDiscountAmount, setBalanceDiscountAmount] = useState('');
+  const [balanceDiscountReason, setBalanceDiscountReason] = useState('');
+  const [balanceDiscountDate, setBalanceDiscountDate] = useState(todayLocalDate);
+  const [balanceDiscountTime, setBalanceDiscountTime] = useState(nowLocalTime);
+  const [submittingBalanceDiscount, setSubmittingBalanceDiscount] = useState(false);
+  const [balanceDiscountError, setBalanceDiscountError] = useState<string | null>(null);
+
+  // Undo balance discount state (Financial Report -> Payment History)
+  const [undoDiscountTarget, setUndoDiscountTarget] = useState<DirectPayment | null>(null);
+  const [undoDiscountReason, setUndoDiscountReason] = useState('');
+  const [undoDiscountSubmitting, setUndoDiscountSubmitting] = useState(false);
+  const [undoDiscountError, setUndoDiscountError] = useState<string | null>(null);
   const [undoMode, setUndoMode] = useState<'payment' | 'purchase'>('purchase');
   const [undoReason, setUndoReason] = useState('');
   const [undoSubmitting, setUndoSubmitting] = useState(false);
@@ -802,6 +826,117 @@ export default function VendorDetailPage() {
       );
     } finally {
       setUndoSubmitting(false);
+    }
+  };
+
+  const getVendorOwedRupees = () => {
+    const net = Number(vendor?.financialSummary?.netBalance || 0);
+    if (!Number.isFinite(net) || net >= 0) return 0;
+    return Math.round(Math.abs(net));
+  };
+
+  const handleBalanceDiscountSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const owed = getVendorOwedRupees();
+    const amount = Math.round(parseFloat(balanceDiscountAmount));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setBalanceDiscountError('Please enter a discount amount of at least Rs 1.');
+      return;
+    }
+    if (owed <= 0) {
+      setBalanceDiscountError('Discount can only be added when you owe a balance to this vendor.');
+      return;
+    }
+    if (amount > owed) {
+      setBalanceDiscountError(
+        `Discount cannot be more than the owed balance of ${formatCurrency(owed)}.`
+      );
+      return;
+    }
+    if (!balanceDiscountDate) {
+      setBalanceDiscountError('Please select a date for the discount.');
+      return;
+    }
+
+    setSubmittingBalanceDiscount(true);
+    setBalanceDiscountError(null);
+    try {
+      const paymentDateTime = combineLocalDateAndTime(
+        balanceDiscountDate,
+        balanceDiscountTime
+      ).toISOString();
+
+      const response = await fetch(`/api/vendors/${vendorId}/direct-payments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount,
+          paymentDate: paymentDateTime,
+          method: VENDOR_BALANCE_DISCOUNT_METHOD,
+          reference: VENDOR_BALANCE_DISCOUNT_REF,
+          description: vendorBalanceDiscountDescription(balanceDiscountReason),
+          reason: balanceDiscountReason.trim(),
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to record balance discount');
+      }
+
+      setShowBalanceDiscountModal(false);
+      setBalanceDiscountAmount('');
+      setBalanceDiscountReason('');
+      setBalanceDiscountDate(todayLocalDate());
+      setBalanceDiscountTime(nowLocalTime());
+      await fetchVendor();
+      await fetchDirectPayments();
+      await fetchFinancialReport();
+    } catch (err) {
+      setBalanceDiscountError(
+        err instanceof Error ? err.message : 'Failed to record balance discount'
+      );
+    } finally {
+      setSubmittingBalanceDiscount(false);
+    }
+  };
+
+  const handleUndoBalanceDiscount = async () => {
+    if (!undoDiscountTarget) return;
+    const reason = undoDiscountReason.trim();
+    if (!reason) {
+      setUndoDiscountError('Please provide a reason for undoing this balance discount.');
+      return;
+    }
+
+    setUndoDiscountSubmitting(true);
+    setUndoDiscountError(null);
+    try {
+      const response = await fetch(`/api/vendors/${vendorId}/direct-payments`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paymentId: undoDiscountTarget.id,
+          reason,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || 'Failed to undo balance discount');
+      }
+
+      setUndoDiscountTarget(null);
+      setUndoDiscountReason('');
+      await fetchVendor();
+      await fetchDirectPayments();
+      await fetchFinancialReport();
+    } catch (err) {
+      setUndoDiscountError(
+        err instanceof Error ? err.message : 'Failed to undo balance discount'
+      );
+    } finally {
+      setUndoDiscountSubmitting(false);
     }
   };
 
@@ -1812,6 +1947,11 @@ export default function VendorDetailPage() {
                 <p className="text-lg font-bold text-green-600">
                   {formatCurrency(vendor.financialSummary.cashIn)}
                 </p>
+                {(vendor.financialSummary.totalDiscounts || 0) > 0 && (
+                  <p className="text-[11px] font-medium text-emerald-700 mt-0.5">
+                    + {formatCurrency(vendor.financialSummary.totalDiscounts || 0)} discount
+                  </p>
+                )}
               </div>
               <div className="p-2 bg-green-50 rounded-md">
                 <BanknotesIcon className="w-5 h-5 text-green-600" />
@@ -1835,6 +1975,28 @@ export default function VendorDetailPage() {
                     </span>
                   )}
                 </div>
+                {isGasPurchaseCategory(vendor.category?.slug || '', vendor.category?.name || '') &&
+                  getVendorOwedRupees() > 0 && (
+                    <div className="mt-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setBalanceDiscountError(null);
+                          setBalanceDiscountAmount('');
+                          setBalanceDiscountReason('');
+                          setBalanceDiscountDate(todayLocalDate());
+                          setBalanceDiscountTime(nowLocalTime());
+                          setShowBalanceDiscountModal(true);
+                        }}
+                        className="h-7 text-[11px] px-2.5 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                      >
+                        <TagIcon className="w-3.5 h-3.5 mr-1" />
+                        Add Discount
+                      </Button>
+                    </div>
+                  )}
               </div>
               <div className={`p-2 rounded-md ${vendor.financialSummary.netBalance < 0 ? 'bg-red-50' : vendor.financialSummary.netBalance > 0 ? 'bg-green-50' : 'bg-gray-50'}`}>
                 <CurrencyDollarIcon className={`w-5 h-5 ${vendor.financialSummary.netBalance < 0 ? 'text-red-600' : vendor.financialSummary.netBalance > 0 ? 'text-green-600' : 'text-gray-500'}`} />
@@ -3186,8 +3348,8 @@ export default function VendorDetailPage() {
                 <form onSubmit={handleAddItem} className="space-y-4">
                   <div
                     className={`rounded-lg border px-3.5 py-2.5 text-xs ${itemGuidance.isCylinderOrGas
-                        ? 'border-blue-200 bg-blue-50 text-blue-900'
-                        : 'border-amber-200 bg-amber-50 text-amber-900'
+                      ? 'border-blue-200 bg-blue-50 text-blue-900'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
                       }`}
                   >
                     {itemGuidance.bannerText}
@@ -3405,805 +3567,1028 @@ export default function VendorDetailPage() {
                     <div className="space-y-4">
                       {getFilteredPaymentHistory().map((payment, index) => {
                         const isUndone = payment.status === 'CANCELLED';
+                        const isDiscount = isVendorBalanceDiscountPayment(payment);
                         return (
                           <div
                             key={payment.id}
                             className={`border rounded-lg p-4 transition-all ${isUndone
                               ? 'bg-gray-50/70 border-gray-200 opacity-60'
-                              : 'bg-gradient-to-r from-gray-50 to-blue-50 border-gray-200 hover:shadow-md'
+                              : isDiscount
+                      ? 'bg-gradient-to-r from-emerald-50/70 to-teal-50/70 border-emerald-200 hover:shadow-md'
+                      : 'bg-gradient-to-r from-gray-50 to-blue-50 border-gray-200 hover:shadow-md'
                               }`}
                           >
-                            <div className="flex items-start justify-between">
-                              <div className="flex items-start gap-4">
-                                <div className="flex-shrink-0">
-                                  <div
-                                    className={`w-12 h-12 rounded-full flex items-center justify-center ${isUndone
-                                      ? 'bg-gray-200 text-gray-400'
-                                      : 'bg-gradient-to-br from-green-400 to-green-600 text-white shadow-lg'
+                      <div className="flex items-start justify-between">
+                        <div className="flex items-start gap-4">
+                          <div className="flex-shrink-0">
+                            <div
+                              className={`w-12 h-12 rounded-full flex items-center justify-center ${isUndone
+                                ? 'bg-gray-200 text-gray-400'
+                                      : isDiscount
+                            ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg'
+                            : 'bg-gradient-to-br from-green-400 to-green-600 text-white shadow-lg'
                                       }`}
                                   >
-                                    <BanknotesIcon className="h-6 w-6" />
-                                  </div>
-                                </div>
-                                <div className="flex-1">
-                                  <div className="flex items-center gap-3 mb-2">
-                                    <h4
-                                      className={`text-xl font-bold ${isUndone ? 'text-gray-400 line-through' : 'text-gray-900'
-                                        }`}
-                                    >
-                                      {formatCurrency(Number(payment.amount))}
-                                    </h4>
-                                    <span
-                                      className={`px-3 py-1 text-xs font-semibold rounded-full ${isUndone
-                                        ? 'bg-gray-100 text-gray-500 border border-gray-200'
-                                        : payment.status === 'COMPLETED'
-                                          ? 'bg-green-100 text-green-800 border border-green-200'
-                                          : 'bg-yellow-100 text-yellow-800 border border-yellow-200'
-                                        }`}
-                                    >
-                                      {isUndone ? 'UNDONE' : payment.status}
-                                    </span>
-                                  </div>
+                            {isDiscount ? <TagIcon className="h-6 w-6" /> : <BanknotesIcon className="h-6 w-6" />}
+                          </div>
+                        </div>
+                        <div className="flex-1">
+                          <div className="flex items-center gap-3 mb-2">
+                            <h4
+                              className={`text-xl font-bold ${isUndone ? 'text-gray-400 line-through' : 'text-gray-900'
+                                }`}
+                            >
+                              {formatCurrency(Number(payment.amount))}
+                            </h4>
+                            {isDiscount && (
+                              <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                Discount
+                              </span>
+                            )}
+                            <span
+                              className={`px-3 py-1 text-xs font-semibold rounded-full ${isUndone
+                                ? 'bg-gray-100 text-gray-500 border border-gray-200'
+                                : payment.status === 'COMPLETED'
+                                  ? 'bg-green-100 text-green-800 border border-green-200'
+                                  : 'bg-yellow-100 text-yellow-800 border border-yellow-200'
+                                }`}
+                            >
+                              {isUndone ? 'UNDONE' : payment.status}
+                            </span>
+                          </div>
 
-                                  <div className={`grid grid-cols-1 md:grid-cols-2 gap-3 text-sm ${isUndone ? 'text-gray-400' : ''}`}>
-                                    <div className="flex items-center gap-2">
-                                      <span className={isUndone ? 'text-gray-400 font-medium' : 'text-gray-500 font-medium'}>Date:</span>
-                                      <span className={isUndone ? 'text-gray-500 font-normal' : 'text-gray-700 font-semibold'}>
-                                        {formatDateTime(payment.paymentDate)}
-                                      </span>
-                                    </div>
+                          <div className={`grid grid-cols-1 md:grid-cols-2 gap-3 text-sm ${isUndone ? 'text-gray-400' : ''}`}>
+                            <div className="flex items-center gap-2">
+                              <span className={isUndone ? 'text-gray-400 font-medium' : 'text-gray-500 font-medium'}>Date:</span>
+                              <span className={isUndone ? 'text-gray-500 font-normal' : 'text-gray-700 font-semibold'}>
+                                {formatDateTime(payment.paymentDate)}
+                              </span>
+                            </div>
 
-                                    <div className="flex items-center gap-2">
-                                      <span className={isUndone ? 'text-gray-400 font-medium' : 'text-gray-500 font-medium'}>Method:</span>
-                                      <span className={isUndone ? 'text-gray-500 font-normal' : 'text-gray-700 font-semibold'}>
-                                        {formatWalletLabel(payment.method)}
-                                      </span>
-                                    </div>
+                            <div className="flex items-center gap-2">
+                              <span className={isUndone ? 'text-gray-400 font-medium' : 'text-gray-500 font-medium'}>Method:</span>
+                              <span className={isUndone ? 'text-gray-500 font-normal' : 'text-gray-700 font-semibold'}>
+                                {formatWalletLabel(payment.method)}
+                              </span>
+                            </div>
 
-                                    {payment.reference && (
-                                      <div className="flex items-center gap-2">
-                                        <span className={isUndone ? 'text-gray-400 font-medium' : 'text-gray-500 font-medium'}>Reference:</span>
-                                        <span
-                                          className={
-                                            isUndone
-                                              ? 'text-gray-500 bg-gray-100 px-2 py-1 rounded text-xs'
-                                              : 'text-blue-600 font-semibold bg-blue-50 px-2 py-1 rounded text-xs'
-                                          }
-                                        >
-                                          {payment.reference}
-                                        </span>
-                                      </div>
-                                    )}
-
-                                    <div className="flex items-center gap-2">
-                                      <span className={isUndone ? 'text-gray-400 font-medium' : 'text-gray-500 font-medium'}>Transaction ID:</span>
-                                      <span className="text-gray-500 font-mono text-xs bg-gray-100 px-2 py-1 rounded">
-                                        {payment.id.slice(-8).toUpperCase()}
-                                      </span>
-                                    </div>
-                                  </div>
-
-                                  {payment.description && (
-                                    <div
-                                      className={`mt-3 p-3 rounded-lg border ${isUndone ? 'bg-gray-50/50 border-gray-200' : 'bg-white border-gray-100'
-                                        }`}
-                                    >
-                                      <p className={`text-sm ${isUndone ? 'text-gray-400' : 'text-gray-600'}`}>
-                                        <span className={`font-medium ${isUndone ? 'text-gray-400' : 'text-gray-700'}`}>Description:</span>{' '}
-                                        {payment.description}
-                                      </p>
-                                    </div>
-                                  )}
-                                </div>
+                            {payment.reference && (
+                              <div className="flex items-center gap-2">
+                                <span className={isUndone ? 'text-gray-400 font-medium' : 'text-gray-500 font-medium'}>Reference:</span>
+                                <span
+                                  className={
+                                    isUndone
+                                      ? 'text-gray-500 bg-gray-100 px-2 py-1 rounded text-xs'
+                                      : 'text-blue-600 font-semibold bg-blue-50 px-2 py-1 rounded text-xs'
+                                  }
+                                >
+                                  {payment.reference}
+                                </span>
                               </div>
+                            )}
 
-                              <div className="flex flex-col items-end gap-2">
-                                <div className="text-xs text-gray-400 font-medium">
-                                  #{index + 1}
-                                </div>
-                                <div className="text-xs text-gray-400">
-                                  {payment.createdAt ? new Date(payment.createdAt).toLocaleTimeString() : 'N/A'}
-                                </div>
-                              </div>
+                            <div className="flex items-center gap-2">
+                              <span className={isUndone ? 'text-gray-400 font-medium' : 'text-gray-500 font-medium'}>Transaction ID:</span>
+                              <span className="text-gray-500 font-mono text-xs bg-gray-100 px-2 py-1 rounded">
+                                {payment.id.slice(-8).toUpperCase()}
+                              </span>
                             </div>
                           </div>
-                        );
-                      })}
+
+                          {payment.description && (
+                            <div
+                              className={`mt-3 p-3 rounded-lg border ${isUndone ? 'bg-gray-50/50 border-gray-200' : 'bg-white border-gray-100'
+                                }`}
+                            >
+                              <p className={`text-sm ${isUndone ? 'text-gray-400' : 'text-gray-600'}`}>
+                                <span className={`font-medium ${isUndone ? 'text-gray-400' : 'text-gray-700'}`}>Description:</span>{' '}
+                                {payment.description}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-2">
+                        <div className="text-xs text-gray-400 font-medium">
+                          #{index + 1}
+                        </div>
+                        <div className="text-xs text-gray-400">
+                          {payment.createdAt ? new Date(payment.createdAt).toLocaleTimeString() : 'N/A'}
+                        </div>
+                        {isDiscount && !isUndone && isAdminUser && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setUndoDiscountReason('');
+                              setUndoDiscountError(null);
+                              setUndoDiscountTarget(payment);
+                            }}
+                            className="h-7 px-2.5 text-xs text-amber-700 border-amber-200 hover:bg-amber-50"
+                          >
+                            <ArrowUturnLeftIcon className="w-3.5 h-3.5 mr-1" />
+                            Undo
+                          </Button>
+                        )}
+                      </div>
                     </div>
+                  </div>
+                  );
+                      })}
+                </div>
                   </CardContent>
                 </Card>
-              )}
-            </div>
-          ) : (
-            <Card>
-              <CardContent className="py-12 text-center">
-                <div className="text-lg">Loading financial report...</div>
-              </CardContent>
-            </Card>
-          )}
-        </div>
+      )}
+    </div>
+  ) : (
+    <Card>
+      <CardContent className="py-12 text-center">
+        <div className="text-lg">Loading financial report...</div>
+      </CardContent>
+    </Card>
+  )
+}
+        </div >
       )}
 
-      {/* Payment Modal */}
-      {vendor && (
-        <VendorPaymentModal
-          isOpen={showPaymentModal}
-          onClose={() => {
-            setShowPaymentModal(false);
-            setSelectedInvoiceNumber(null);
-            setSelectedEntryTotal(null);
-          }}
-          vendorId={vendorId}
-          vendorName={vendor.companyName || vendor.name || 'Unknown Vendor'}
-          outstandingBalance={vendor.financialSummary.outstandingBalance}
-          onPaymentSuccess={handlePaymentSuccess}
-          invoiceNumber={selectedInvoiceNumber || undefined}
-          purchaseEntryTotal={selectedEntryTotal || undefined}
-        />
-      )}
+{/* Payment Modal */ }
+{
+  vendor && (
+    <VendorPaymentModal
+      isOpen={showPaymentModal}
+      onClose={() => {
+        setShowPaymentModal(false);
+        setSelectedInvoiceNumber(null);
+        setSelectedEntryTotal(null);
+      }}
+      vendorId={vendorId}
+      vendorName={vendor.companyName || vendor.name || 'Unknown Vendor'}
+      outstandingBalance={vendor.financialSummary.outstandingBalance}
+      onPaymentSuccess={handlePaymentSuccess}
+      invoiceNumber={selectedInvoiceNumber || undefined}
+      purchaseEntryTotal={selectedEntryTotal || undefined}
+    />
+  )
+}
 
-      {/* Edit Vendor Modal */}
-      {showEditModal && (
-        <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
-          <div className="relative mx-auto p-6 border border-gray-100 w-full max-w-2xl shadow-2xl rounded-xl bg-white animate-in fade-in zoom-in-95 duration-150">
-            <div>
-              <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
-                <h3 className="text-lg font-bold text-gray-900">
-                  Edit Vendor Details
-                </h3>
-                <button
-                  onClick={() => setShowEditModal(false)}
-                  className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-
-              <form onSubmit={handleEditVendor} className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Vendor Name *
-                    </label>
-                    <Input
-                      value={editFormData.name}
-                      onChange={(e) => setEditFormData({ ...editFormData, name: e.target.value })}
-                      placeholder="e.g., Khattak Plant, Ali Dealer"
-                      required
-                      className="h-9 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Contact Person
-                    </label>
-                    <Input
-                      value={editFormData.contactPerson}
-                      onChange={(e) => setEditFormData({ ...editFormData, contactPerson: e.target.value })}
-                      placeholder="Contact person name"
-                      className="h-9 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Phone
-                    </label>
-                    <Input
-                      value={editFormData.phone}
-                      onChange={(e) => setEditFormData({ ...editFormData, phone: e.target.value })}
-                      placeholder="Phone number"
-                      className="h-9 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Email
-                    </label>
-                    <Input
-                      type="email"
-                      value={editFormData.email}
-                      onChange={(e) => setEditFormData({ ...editFormData, email: e.target.value })}
-                      placeholder="Email address"
-                      className="h-9 text-sm"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Address
-                  </label>
-                  <Input
-                    value={editFormData.address}
-                    onChange={(e) => setEditFormData({ ...editFormData, address: e.target.value })}
-                    placeholder="Full address"
-                    className="h-9 text-sm"
-                  />
-                </div>
-                <div className="flex gap-3 pt-2">
-                  <Button type="submit" size="sm" className="h-9">Update Vendor</Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-9"
-                    onClick={() => setShowEditModal(false)}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            </div>
+{/* Edit Vendor Modal */ }
+{
+  showEditModal && (
+    <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+      <div className="relative mx-auto p-6 border border-gray-100 w-full max-w-2xl shadow-2xl rounded-xl bg-white animate-in fade-in zoom-in-95 duration-150">
+        <div>
+          <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+            <h3 className="text-lg font-bold text-gray-900">
+              Edit Vendor Details
+            </h3>
+            <button
+              onClick={() => setShowEditModal(false)}
+              className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
           </div>
-        </div>
-      )}
 
-      {/* Edit Item Modal */}
-      {showEditItemModal && (
-        <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
-          <div className="relative mx-auto p-6 border border-gray-100 w-full max-w-2xl shadow-2xl rounded-xl bg-white animate-in fade-in zoom-in-95 duration-150">
-            <div>
-              <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
-                <h3 className="text-lg font-bold text-gray-900">
-                  Edit Item
-                </h3>
-                <button
-                  onClick={() => {
-                    setShowEditItemModal(false);
-                    setEditingItem(null);
-                  }}
-                  className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-
-              <form onSubmit={handleUpdateItem} className="space-y-4">
-                <div
-                  className={`rounded-lg border px-3.5 py-2.5 text-xs ${itemGuidance.isCylinderOrGas
-                      ? 'border-blue-200 bg-blue-50 text-blue-900'
-                      : 'border-amber-200 bg-amber-50 text-amber-900'
-                    }`}
-                >
-                  {itemGuidance.bannerText}
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Item Name *
-                  </label>
-                  <Input
-                    value={editItemFormData.name}
-                    onChange={(e) => {
-                      setEditItemError(null);
-                      setEditItemFormData({ ...editItemFormData, name: e.target.value });
-                    }}
-                    placeholder={itemGuidance.namePlaceholder}
-                    required
-                    className="h-9 text-sm"
-                  />
-                  <p className="mt-1 text-xs text-gray-500">
-                    {itemGuidance.nameHint}
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    {itemGuidance.categoryLabel}
-                  </label>
-                  <Input
-                    value={editItemFormData.category}
-                    onChange={(e) => {
-                      setEditItemError(null);
-                      setEditItemFormData({ ...editItemFormData, category: e.target.value });
-                    }}
-                    placeholder={itemGuidance.categoryPlaceholder}
-                    required={itemGuidance.requireCategory}
-                    className="h-9 text-sm"
-                  />
-                  <p className="mt-1 text-xs text-gray-500">
-                    {itemGuidance.categoryHint}
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Description
-                  </label>
-                  <Input
-                    value={editItemFormData.description}
-                    onChange={(e) => setEditItemFormData({ ...editItemFormData, description: e.target.value })}
-                    placeholder="Enter description"
-                    className="h-9 text-sm"
-                  />
-                </div>
-
-                {editItemError && (
-                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                    {editItemError}
-                  </div>
-                )}
-
-                <div className="flex gap-3 pt-2">
-                  <Button
-                    type="submit"
-                    size="sm"
-                    className="h-9"
-                    disabled={
-                      !editItemFormData.name.trim() ||
-                      (itemGuidance.requireCategory && !editItemFormData.category.trim())
-                    }
-                  >
-                    Update Item
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-9"
-                    onClick={() => {
-                      setShowEditItemModal(false);
-                      setEditingItem(null);
-                      setEditItemError(null);
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Export Modal */}
-      {vendor && (
-        <VendorExportModal
-          isOpen={showExportModal}
-          onClose={() => setShowExportModal(false)}
-          vendorName={vendor.companyName || vendor.name || 'Unknown Vendor'}
-          vendorId={vendorId}
-          purchaseEntries={vendor.purchase_entries || []}
-          paymentHistory={directPayments}
-          vendor={vendor}
-        />
-      )}
-
-      {/* Delete Confirmation Modal */}
-      {showDeleteConfirm && vendor && (() => {
-        const vendorNetBalance = Math.round(Number(vendor.financialSummary?.netBalance || 0) * 100) / 100;
-        const hasUnsettledBalance = vendorNetBalance !== 0;
-        const vendorName = vendor.name || vendor.companyName || '';
-
-        return (
-          <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
-            <div className="relative mx-auto p-0 border-0 w-full max-w-md shadow-2xl rounded-xl bg-white overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-              <div className="p-6">
-                <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-red-100 mb-3">
-                  <TrashIcon className="h-6 w-6 text-red-600" />
-                </div>
-                <div className="text-center">
-                  <h3 className="text-lg font-bold text-gray-900 mb-1">
-                    Delete Vendor
-                  </h3>
-                  <p className="text-xs text-gray-500 mb-4">
-                    This action cannot be undone. This will permanently delete the vendor and all associated data.
-                  </p>
-
-                  {hasUnsettledBalance ? (
-                    <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-left space-y-2 mb-5">
-                      <p className="text-xs font-bold text-red-800 flex items-center gap-1.5">
-                        <ExclamationTriangleIcon className="w-4 h-4 text-red-600 shrink-0" />
-                        Deletion Blocked — Unsettled Balance
-                      </p>
-                      <p className="text-xs text-red-700 leading-relaxed">
-                        This vendor has an active net balance of{' '}
-                        <strong className="font-bold underline">
-                          {formatCurrency(vendorNetBalance)} ({vendorNetBalance < 0 ? 'You Owe' : 'Vendor Owes You'})
-                        </strong>.
-                      </p>
-                      <p className="text-[11px] text-red-600 leading-relaxed">
-                        The net balance must be exactly <strong>Rs 0</strong> before this vendor can be deleted. Please settle outstanding payments or clear test records first.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="mb-4 text-left">
-                      <p className="text-xs font-medium text-gray-700 mb-1.5">
-                        To confirm, please type <span className="font-bold font-mono bg-gray-100 px-1 py-0.5 rounded text-gray-900 select-all">"{vendorName || 'Unnamed Vendor'}"</span> to proceed:
-                      </p>
-                      <Input
-                        type="text"
-                        value={deleteConfirmationName}
-                        onChange={(e) => setDeleteConfirmationName(e.target.value)}
-                        placeholder="Enter vendor name"
-                        className="w-full h-9 text-sm border-gray-300 focus:ring-red-500 focus:border-red-500"
-                        autoFocus
-                      />
-                      {deleteConfirmationName.trim() !== '' &&
-                        deleteConfirmationName.trim().toLowerCase() !== vendorName.trim().toLowerCase() && (
-                          <p className="mt-1.5 text-xs text-red-600">
-                            The name does not match. Please type the exact vendor name.
-                          </p>
-                        )}
-                    </div>
-                  )}
-
-                  <div className="flex justify-center space-x-3 pt-2 border-t border-gray-100">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-9 px-4 text-xs font-medium"
-                      onClick={() => {
-                        setShowDeleteConfirm(false);
-                        setDeleteConfirmationName('');
-                      }}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      onClick={handleDeleteVendor}
-                      disabled={
-                        hasUnsettledBalance ||
-                        !vendorName ||
-                        deleteConfirmationName.trim().toLowerCase() !== vendorName.trim().toLowerCase()
-                      }
-                      className="disabled:opacity-50 disabled:cursor-not-allowed h-9 px-4 text-xs font-medium shadow-sm"
-                    >
-                      Delete Vendor
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Clear Vendor Records Modal (Super Admin only) */}
-      {showClearRecordsModal && (
-        <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
-          <div className="relative mx-auto border border-gray-100 w-full max-w-lg shadow-2xl rounded-xl bg-white overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between p-5 border-b border-gray-100 bg-gradient-to-r from-red-50 to-amber-50">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center text-red-600">
-                  <ExclamationTriangleIcon className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-gray-900">Clear Vendor Records</h3>
-                  <p className="text-xs text-gray-500">Permanently clear test records for {vendor?.companyName || vendor?.name}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!clearingRecords) {
-                    setShowClearRecordsModal(false);
-                    setClearRecordsError(null);
-                  }
-                }}
-                className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-              >
-                <XMarkIcon className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleClearVendorRecords} className="p-6 space-y-4">
-              {clearRecordsError && (
-                <div className="p-3 bg-red-50 border-l-4 border-red-500 rounded-lg">
-                  <p className="text-sm font-medium text-red-800">{clearRecordsError}</p>
-                </div>
-              )}
-
-              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5 text-xs text-amber-900">
-                <p className="font-semibold flex items-center gap-1.5 text-amber-800">
-                  <ExclamationTriangleIcon className="w-4 h-4 text-amber-600 shrink-0" />
-                  What will happen:
-                </p>
-                <ul className="list-disc pl-5 space-y-1.5 text-amber-800/90">
-                  <li>The vendor profile (company name, contact, phone, bank details) <strong>will be kept</strong>.</li>
-                  <li>All purchase history, line items, batches, and payment entries will be <strong>permanently deleted</strong>.</li>
-                  <li className="text-red-600 font-semibold">
-                    Removing these records will cause discrepancies in all dashboards, financial revenue/profit cards, wallets &amp; bank ledgers, and closing reports.
-                  </li>
-                  <li>Total purchases, total payments, and outstanding balance will <strong>reset to 0</strong>.</li>
-                  <li>Physical warehouse inventory <strong>remains unchanged</strong>.</li>
-                </ul>
-              </div>
-
+          <form onSubmit={handleEditVendor} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Confirm Vendor Name <span className="text-red-500">*</span>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Vendor Name *
                 </label>
-                <p className="text-[11px] text-gray-500 mb-1.5">
-                  Please type <strong className="text-gray-900 font-mono select-all bg-gray-100 px-1 py-0.5 rounded">{vendor?.name || vendor?.companyName}</strong> to confirm.
-                </p>
                 <Input
-                  type="text"
-                  value={confirmVendorNameInput}
-                  onChange={(e) => setConfirmVendorNameInput(e.target.value)}
-                  placeholder={`Type "${vendor?.name || vendor?.companyName}"`}
-                  className="h-9 text-sm border-gray-300 focus:ring-red-500 focus:border-red-500"
-                  disabled={clearingRecords}
-                  autoComplete="off"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                  Reason for Clearing Records <span className="text-red-500">*</span>
-                </label>
-                <textarea
-                  rows={2}
-                  value={clearRecordsReason}
-                  onChange={(e) => setClearRecordsReason(e.target.value)}
-                  placeholder="e.g. Clearing test purchase records before production launch..."
+                  value={editFormData.name}
+                  onChange={(e) => setEditFormData({ ...editFormData, name: e.target.value })}
+                  placeholder="e.g., Khattak Plant, Ali Dealer"
                   required
-                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500 bg-white"
-                  disabled={clearingRecords}
+                  className="h-9 text-sm"
                 />
-                <p className="mt-1 text-[11px] text-gray-500">
-                  This reason will be recorded in the system audit log.
-                </p>
               </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Contact Person
+                </label>
+                <Input
+                  value={editFormData.contactPerson}
+                  onChange={(e) => setEditFormData({ ...editFormData, contactPerson: e.target.value })}
+                  placeholder="Contact person name"
+                  className="h-9 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Phone
+                </label>
+                <Input
+                  value={editFormData.phone}
+                  onChange={(e) => setEditFormData({ ...editFormData, phone: e.target.value })}
+                  placeholder="Phone number"
+                  className="h-9 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Email
+                </label>
+                <Input
+                  type="email"
+                  value={editFormData.email}
+                  onChange={(e) => setEditFormData({ ...editFormData, email: e.target.value })}
+                  placeholder="Email address"
+                  className="h-9 text-sm"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Address
+              </label>
+              <Input
+                value={editFormData.address}
+                onChange={(e) => setEditFormData({ ...editFormData, address: e.target.value })}
+                placeholder="Full address"
+                className="h-9 text-sm"
+              />
+            </div>
+            <div className="flex gap-3 pt-2">
+              <Button type="submit" size="sm" className="h-9">Update Vendor</Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9"
+                onClick={() => setShowEditModal(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  )
+}
 
-              <div className="flex justify-end gap-3 pt-3 border-t border-gray-100">
+{/* Edit Item Modal */ }
+{
+  showEditItemModal && (
+    <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+      <div className="relative mx-auto p-6 border border-gray-100 w-full max-w-2xl shadow-2xl rounded-xl bg-white animate-in fade-in zoom-in-95 duration-150">
+        <div>
+          <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+            <h3 className="text-lg font-bold text-gray-900">
+              Edit Item
+            </h3>
+            <button
+              onClick={() => {
+                setShowEditItemModal(false);
+                setEditingItem(null);
+              }}
+              className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+
+          <form onSubmit={handleUpdateItem} className="space-y-4">
+            <div
+              className={`rounded-lg border px-3.5 py-2.5 text-xs ${itemGuidance.isCylinderOrGas
+                ? 'border-blue-200 bg-blue-50 text-blue-900'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+                }`}
+            >
+              {itemGuidance.bannerText}
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Item Name *
+              </label>
+              <Input
+                value={editItemFormData.name}
+                onChange={(e) => {
+                  setEditItemError(null);
+                  setEditItemFormData({ ...editItemFormData, name: e.target.value });
+                }}
+                placeholder={itemGuidance.namePlaceholder}
+                required
+                className="h-9 text-sm"
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                {itemGuidance.nameHint}
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                {itemGuidance.categoryLabel}
+              </label>
+              <Input
+                value={editItemFormData.category}
+                onChange={(e) => {
+                  setEditItemError(null);
+                  setEditItemFormData({ ...editItemFormData, category: e.target.value });
+                }}
+                placeholder={itemGuidance.categoryPlaceholder}
+                required={itemGuidance.requireCategory}
+                className="h-9 text-sm"
+              />
+              <p className="mt-1 text-xs text-gray-500">
+                {itemGuidance.categoryHint}
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Description
+              </label>
+              <Input
+                value={editItemFormData.description}
+                onChange={(e) => setEditItemFormData({ ...editItemFormData, description: e.target.value })}
+                placeholder="Enter description"
+                className="h-9 text-sm"
+              />
+            </div>
+
+            {editItemError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {editItemError}
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-2">
+              <Button
+                type="submit"
+                size="sm"
+                className="h-9"
+                disabled={
+                  !editItemFormData.name.trim() ||
+                  (itemGuidance.requireCategory && !editItemFormData.category.trim())
+                }
+              >
+                Update Item
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9"
+                onClick={() => {
+                  setShowEditItemModal(false);
+                  setEditingItem(null);
+                  setEditItemError(null);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+{/* Export Modal */ }
+{
+  vendor && (
+    <VendorExportModal
+      isOpen={showExportModal}
+      onClose={() => setShowExportModal(false)}
+      vendorName={vendor.companyName || vendor.name || 'Unknown Vendor'}
+      vendorId={vendorId}
+      purchaseEntries={vendor.purchase_entries || []}
+      paymentHistory={directPayments}
+      vendor={vendor}
+    />
+  )
+}
+
+{/* Delete Confirmation Modal */ }
+{
+  showDeleteConfirm && vendor && (() => {
+    const vendorNetBalance = Math.round(Number(vendor.financialSummary?.netBalance || 0) * 100) / 100;
+    const hasUnsettledBalance = vendorNetBalance !== 0;
+    const vendorName = vendor.name || vendor.companyName || '';
+
+    return (
+      <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+        <div className="relative mx-auto p-0 border-0 w-full max-w-md shadow-2xl rounded-xl bg-white overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="p-6">
+            <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-red-100 mb-3">
+              <TrashIcon className="h-6 w-6 text-red-600" />
+            </div>
+            <div className="text-center">
+              <h3 className="text-lg font-bold text-gray-900 mb-1">
+                Delete Vendor
+              </h3>
+              <p className="text-xs text-gray-500 mb-4">
+                This action cannot be undone. This will permanently delete the vendor and all associated data.
+              </p>
+
+              {hasUnsettledBalance ? (
+                <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-left space-y-2 mb-5">
+                  <p className="text-xs font-bold text-red-800 flex items-center gap-1.5">
+                    <ExclamationTriangleIcon className="w-4 h-4 text-red-600 shrink-0" />
+                    Deletion Blocked — Unsettled Balance
+                  </p>
+                  <p className="text-xs text-red-700 leading-relaxed">
+                    This vendor has an active net balance of{' '}
+                    <strong className="font-bold underline">
+                      {formatCurrency(vendorNetBalance)} ({vendorNetBalance < 0 ? 'You Owe' : 'Vendor Owes You'})
+                    </strong>.
+                  </p>
+                  <p className="text-[11px] text-red-600 leading-relaxed">
+                    The net balance must be exactly <strong>Rs 0</strong> before this vendor can be deleted. Please settle outstanding payments or clear test records first.
+                  </p>
+                </div>
+              ) : (
+                <div className="mb-4 text-left">
+                  <p className="text-xs font-medium text-gray-700 mb-1.5">
+                    To confirm, please type <span className="font-bold font-mono bg-gray-100 px-1 py-0.5 rounded text-gray-900 select-all">"{vendorName || 'Unnamed Vendor'}"</span> to proceed:
+                  </p>
+                  <Input
+                    type="text"
+                    value={deleteConfirmationName}
+                    onChange={(e) => setDeleteConfirmationName(e.target.value)}
+                    placeholder="Enter vendor name"
+                    className="w-full h-9 text-sm border-gray-300 focus:ring-red-500 focus:border-red-500"
+                    autoFocus
+                  />
+                  {deleteConfirmationName.trim() !== '' &&
+                    deleteConfirmationName.trim().toLowerCase() !== vendorName.trim().toLowerCase() && (
+                      <p className="mt-1.5 text-xs text-red-600">
+                        The name does not match. Please type the exact vendor name.
+                      </p>
+                    )}
+                </div>
+              )}
+
+              <div className="flex justify-center space-x-3 pt-2 border-t border-gray-100">
                 <Button
-                  type="button"
                   variant="outline"
+                  size="sm"
+                  className="h-9 px-4 text-xs font-medium"
                   onClick={() => {
-                    setShowClearRecordsModal(false);
-                    setClearRecordsError(null);
+                    setShowDeleteConfirm(false);
+                    setDeleteConfirmationName('');
                   }}
-                  disabled={clearingRecords}
-                  className="px-5 h-9 text-sm"
                 >
                   Cancel
                 </Button>
                 <Button
-                  type="submit"
+                  variant="destructive"
+                  size="sm"
+                  onClick={handleDeleteVendor}
                   disabled={
-                    clearingRecords ||
-                    clearRecordsReason.trim().length < 5 ||
-                    !(vendor?.name || vendor?.companyName) ||
-                    confirmVendorNameInput.trim().toLowerCase() !== (vendor?.name || vendor?.companyName || '').trim().toLowerCase()
+                    hasUnsettledBalance ||
+                    !vendorName ||
+                    deleteConfirmationName.trim().toLowerCase() !== vendorName.trim().toLowerCase()
                   }
-                  className="px-5 h-9 text-sm bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white font-medium shadow-sm transition-colors"
+                  className="disabled:opacity-50 disabled:cursor-not-allowed h-9 px-4 text-xs font-medium shadow-sm"
                 >
-                  {clearingRecords ? 'Clearing Records...' : 'Confirm & Clear Records'}
+                  Delete Vendor
                 </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Undo Payment / Purchase Modal */}
-      {showUndoModal && undoTarget && (() => {
-        const activePayments = getSortedActivePaymentsForPurchase(undoTarget);
-        const latestPayment = activePayments[0] || null;
-        const isPaymentMode = undoMode === 'payment' && !!latestPayment;
-        const entryTotal = Number(undoTarget.totalPrice || 0);
-        const currentPaid = Number(undoTarget.totalPaid || 0);
-        const latestAllocated = latestPayment
-          ? Number(latestPayment.allocatedAmount ?? latestPayment.amount ?? 0)
-          : 0;
-        const latestFullAmount = latestPayment ? Number(latestPayment.amount || 0) : 0;
-        const isSplitAllocation =
-          isPaymentMode && Math.abs(latestFullAmount - latestAllocated) > 0.01;
-        const remainingPaidAfterUndo = Math.max(0, currentPaid - latestAllocated);
-        const remainingDueAfterUndo = Math.max(0, entryTotal - remainingPaidAfterUndo);
-        const nextStatusAfterUndo =
-          remainingDueAfterUndo <= 10
-            ? 'PAID'
-            : remainingPaidAfterUndo > 0
-              ? 'PARTIAL'
-              : 'PENDING';
-
-        return (
-          <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
-            <div className="relative mx-auto p-6 border border-gray-100 w-full max-w-lg shadow-2xl rounded-xl bg-white animate-in fade-in zoom-in-95 duration-150">
-              <div>
-                <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-900">
-                      {isPaymentMode
-                        ? `Undo Latest Payment${activePayments.length > 1 ? ` (${activePayments.length} of ${activePayments.length})` : ''}`
-                        : 'Undo Purchase Entry'}
-                    </h3>
-                    <p className="text-[11px] font-medium text-amber-700 mt-0.5">
-                      {isPaymentMode
-                        ? 'Step-by-step undo: reversing latest payment only'
-                        : 'Full entry undo: reversing inventory & entry'}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      if (undoSubmitting) return;
-                      setShowUndoModal(false);
-                      setUndoTarget(null);
-                      setUndoError(null);
-                    }}
-                    className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
-                  >
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </button>
-                </div>
-
-                <div className="space-y-3 mb-4">
-                  {isPaymentMode ? (
-                    <>
-                      <p className="text-xs text-gray-600">
-                        {activePayments.length > 1
-                          ? `This will cancel only the latest payment below. The purchase entry, inventory, and your other ${activePayments.length - 1} payment${activePayments.length - 1 === 1 ? '' : 's'} will stay intact.`
-                          : 'This will cancel the payment below. The purchase entry and inventory will stay intact.'}
-                      </p>
-                      <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3.5 text-xs space-y-1.5">
-                        <div className="flex justify-between gap-3">
-                          <span className="text-gray-500">Undoing</span>
-                          <span className="font-semibold text-amber-800">Latest Payment</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-gray-500">Invoice</span>
-                          <span className="font-semibold text-gray-900">{undoTarget.invoiceNumber || 'N/A'}</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-gray-500">Payment Amount</span>
-                          <span className="font-semibold text-gray-900">
-                            {formatCurrency(latestFullAmount)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-gray-500">Method</span>
-                          <span className="font-semibold text-gray-900">
-                            {formatWalletLabel(latestPayment.method)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-gray-500">Payment Date</span>
-                          <span className="font-semibold text-gray-900">
-                            {formatDateTime(latestPayment.paymentDate)}
-                          </span>
-                        </div>
-                        <div className="pt-1.5 mt-1.5 border-t border-amber-200/70 flex justify-between gap-3">
-                          <span className="text-gray-500">After Undo</span>
-                          <span className="font-semibold text-gray-900">
-                            Paid {formatCurrency(remainingPaidAfterUndo)} • Status: {nextStatusAfterUndo}
-                          </span>
-                        </div>
-                      </div>
-                      {isSplitAllocation && (
-                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
-                          Note: This {formatCurrency(latestFullAmount)} direct payment also covered other entries ({formatCurrency(latestAllocated)} applied here). Undoing it cancels the full payment.
-                        </p>
-                      )}
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          disabled={undoSubmitting}
-                          onClick={() => {
-                            setUndoMode('purchase');
-                            setUndoError(null);
-                          }}
-                          className="text-[11px] font-medium text-gray-500 hover:text-red-600 underline underline-offset-2 transition-colors"
-                        >
-                          Or undo entire purchase entry instead →
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-xs text-gray-600">
-                        {activePayments.length > 0
-                          ? `This will reverse inventory changes, cancel all ${activePayments.length} linked payment${activePayments.length === 1 ? '' : 's'}, and mark the purchase as undone. The record remains visible for audit history.`
-                          : 'No active payments remain on this entry. This will reverse inventory changes and mark the purchase as undone. The record remains visible for audit history.'}
-                      </p>
-                      <div className="rounded-lg border border-gray-200 bg-gray-50 p-3.5 text-xs space-y-1.5">
-                        <div className="flex justify-between gap-3">
-                          <span className="text-gray-500">Undoing</span>
-                          <span className="font-semibold text-red-700">Entire Purchase Entry</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-gray-500">Invoice</span>
-                          <span className="font-semibold text-gray-900">{undoTarget.invoiceNumber || 'N/A'}</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-gray-500">Purchase Amount</span>
-                          <span className="font-semibold text-gray-900">
-                            {formatCurrency(entryTotal)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-gray-500">Date</span>
-                          <span className="font-semibold text-gray-900">{formatDateTime(undoTarget.purchaseDate)}</span>
-                        </div>
-                      </div>
-                      {activePayments.length > 0 && (
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            disabled={undoSubmitting}
-                            onClick={() => {
-                              setUndoMode('payment');
-                              setUndoError(null);
-                            }}
-                            className="text-[11px] font-medium text-amber-700 hover:text-amber-800 underline underline-offset-2 transition-colors"
-                          >
-                            ← Back to undo latest payment only
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-700 mb-1">
-                      Reason for undo *
-                    </label>
-                    <textarea
-                      value={undoReason}
-                      onChange={(e) => setUndoReason(e.target.value)}
-                      rows={3}
-                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                      placeholder={
-                        isPaymentMode
-                          ? 'e.g. Wrong payment amount or method entered'
-                          : 'e.g. Wrong quantity entered'
-                      }
-                      disabled={undoSubmitting}
-                    />
-                  </div>
-                  {undoError && (
-                    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                      {undoError}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex gap-3 justify-end pt-3 border-t border-gray-100">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-9 px-4 text-xs font-medium"
-                    disabled={undoSubmitting}
-                    onClick={() => {
-                      setShowUndoModal(false);
-                      setUndoTarget(null);
-                      setUndoError(null);
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    className={`h-9 px-4 text-xs font-medium text-white shadow-sm ${isPaymentMode
-                      ? 'bg-amber-600 hover:bg-amber-700'
-                      : 'bg-red-600 hover:bg-red-700'
-                      }`}
-                    disabled={undoSubmitting || !undoReason.trim()}
-                    onClick={handleUndoPurchase}
-                  >
-                    {undoSubmitting
-                      ? 'Undoing...'
-                      : isPaymentMode
-                        ? 'Undo Latest Payment'
-                        : 'Confirm Undo Purchase'}
-                  </Button>
-                </div>
               </div>
             </div>
           </div>
-        );
-      })()}
+        </div>
+      </div>
+    );
+  })()
+}
 
-      {confirmDialog}
+{/* Clear Vendor Records Modal (Super Admin only) */ }
+{
+  showClearRecordsModal && (
+    <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+      <div className="relative mx-auto border border-gray-100 w-full max-w-lg shadow-2xl rounded-xl bg-white overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        <div className="flex items-center justify-between p-5 border-b border-gray-100 bg-gradient-to-r from-red-50 to-amber-50">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center text-red-600">
+              <ExclamationTriangleIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-gray-900">Clear Vendor Records</h3>
+              <p className="text-xs text-gray-500">Permanently clear test records for {vendor?.companyName || vendor?.name}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!clearingRecords) {
+                setShowClearRecordsModal(false);
+                setClearRecordsError(null);
+              }
+            }}
+            className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+          >
+            <XMarkIcon className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleClearVendorRecords} className="p-6 space-y-4">
+          {clearRecordsError && (
+            <div className="p-3 bg-red-50 border-l-4 border-red-500 rounded-lg">
+              <p className="text-sm font-medium text-red-800">{clearRecordsError}</p>
+            </div>
+          )}
+
+          <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg space-y-1.5 text-xs text-amber-900">
+            <p className="font-semibold flex items-center gap-1.5 text-amber-800">
+              <ExclamationTriangleIcon className="w-4 h-4 text-amber-600 shrink-0" />
+              What will happen:
+            </p>
+            <ul className="list-disc pl-5 space-y-1.5 text-amber-800/90">
+              <li>The vendor profile (company name, contact, phone, bank details) <strong>will be kept</strong>.</li>
+              <li>All purchase history, line items, batches, and payment entries will be <strong>permanently deleted</strong>.</li>
+              <li className="text-red-600 font-semibold">
+                Removing these records will cause discrepancies in all dashboards, financial revenue/profit cards, wallets &amp; bank ledgers, and closing reports.
+              </li>
+              <li>Total purchases, total payments, and outstanding balance will <strong>reset to 0</strong>.</li>
+              <li>Physical warehouse inventory <strong>remains unchanged</strong>.</li>
+            </ul>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 mb-1">
+              Confirm Vendor Name <span className="text-red-500">*</span>
+            </label>
+            <p className="text-[11px] text-gray-500 mb-1.5">
+              Please type <strong className="text-gray-900 font-mono select-all bg-gray-100 px-1 py-0.5 rounded">{vendor?.name || vendor?.companyName}</strong> to confirm.
+            </p>
+            <Input
+              type="text"
+              value={confirmVendorNameInput}
+              onChange={(e) => setConfirmVendorNameInput(e.target.value)}
+              placeholder={`Type "${vendor?.name || vendor?.companyName}"`}
+              className="h-9 text-sm border-gray-300 focus:ring-red-500 focus:border-red-500"
+              disabled={clearingRecords}
+              autoComplete="off"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+              Reason for Clearing Records <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              rows={2}
+              value={clearRecordsReason}
+              onChange={(e) => setClearRecordsReason(e.target.value)}
+              placeholder="e.g. Clearing test purchase records before production launch..."
+              required
+              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500 bg-white"
+              disabled={clearingRecords}
+            />
+            <p className="mt-1 text-[11px] text-gray-500">
+              This reason will be recorded in the system audit log.
+            </p>
+          </div>
+
+          <div className="flex justify-end gap-3 pt-3 border-t border-gray-100">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setShowClearRecordsModal(false);
+                setClearRecordsError(null);
+              }}
+              disabled={clearingRecords}
+              className="px-5 h-9 text-sm"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={
+                clearingRecords ||
+                clearRecordsReason.trim().length < 5 ||
+                !(vendor?.name || vendor?.companyName) ||
+                confirmVendorNameInput.trim().toLowerCase() !== (vendor?.name || vendor?.companyName || '').trim().toLowerCase()
+              }
+              className="px-5 h-9 text-sm bg-red-600 hover:bg-red-700 disabled:bg-red-300 text-white font-medium shadow-sm transition-colors"
+            >
+              {clearingRecords ? 'Clearing Records...' : 'Confirm & Clear Records'}
+            </Button>
+          </div>
+        </form>
+      </div>
     </div>
+  )
+}
+
+{/* Undo Payment / Purchase Modal */ }
+{
+  showUndoModal && undoTarget && (() => {
+    const activePayments = getSortedActivePaymentsForPurchase(undoTarget);
+    const latestPayment = activePayments[0] || null;
+    const isPaymentMode = undoMode === 'payment' && !!latestPayment;
+    const entryTotal = Number(undoTarget.totalPrice || 0);
+    const currentPaid = Number(undoTarget.totalPaid || 0);
+    const latestAllocated = latestPayment
+      ? Number(latestPayment.allocatedAmount ?? latestPayment.amount ?? 0)
+      : 0;
+    const latestFullAmount = latestPayment ? Number(latestPayment.amount || 0) : 0;
+    const isSplitAllocation =
+      isPaymentMode && Math.abs(latestFullAmount - latestAllocated) > 0.01;
+    const remainingPaidAfterUndo = Math.max(0, currentPaid - latestAllocated);
+    const remainingDueAfterUndo = Math.max(0, entryTotal - remainingPaidAfterUndo);
+    const nextStatusAfterUndo =
+      remainingDueAfterUndo <= 10
+        ? 'PAID'
+        : remainingPaidAfterUndo > 0
+          ? 'PARTIAL'
+          : 'PENDING';
+
+    return (
+      <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+        <div className="relative mx-auto p-6 border border-gray-100 w-full max-w-lg shadow-2xl rounded-xl bg-white animate-in fade-in zoom-in-95 duration-150">
+          <div>
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-gray-100">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900">
+                  {isPaymentMode
+                    ? `Undo Latest Payment${activePayments.length > 1 ? ` (${activePayments.length} of ${activePayments.length})` : ''}`
+                    : 'Undo Purchase Entry'}
+                </h3>
+                <p className="text-[11px] font-medium text-amber-700 mt-0.5">
+                  {isPaymentMode
+                    ? 'Step-by-step undo: reversing latest payment only'
+                    : 'Full entry undo: reversing inventory & entry'}
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  if (undoSubmitting) return;
+                  setShowUndoModal(false);
+                  setUndoTarget(null);
+                  setUndoError(null);
+                }}
+                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div className="space-y-3 mb-4">
+              {isPaymentMode ? (
+                <>
+                  <p className="text-xs text-gray-600">
+                    {activePayments.length > 1
+                      ? `This will cancel only the latest payment below. The purchase entry, inventory, and your other ${activePayments.length - 1} payment${activePayments.length - 1 === 1 ? '' : 's'} will stay intact.`
+                      : 'This will cancel the payment below. The purchase entry and inventory will stay intact.'}
+                  </p>
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3.5 text-xs space-y-1.5">
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-500">Undoing</span>
+                      <span className="font-semibold text-amber-800">Latest Payment</span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-500">Invoice</span>
+                      <span className="font-semibold text-gray-900">{undoTarget.invoiceNumber || 'N/A'}</span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-500">Payment Amount</span>
+                      <span className="font-semibold text-gray-900">
+                        {formatCurrency(latestFullAmount)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-500">Method</span>
+                      <span className="font-semibold text-gray-900">
+                        {formatWalletLabel(latestPayment.method)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-500">Payment Date</span>
+                      <span className="font-semibold text-gray-900">
+                        {formatDateTime(latestPayment.paymentDate)}
+                      </span>
+                    </div>
+                    <div className="pt-1.5 mt-1.5 border-t border-amber-200/70 flex justify-between gap-3">
+                      <span className="text-gray-500">After Undo</span>
+                      <span className="font-semibold text-gray-900">
+                        Paid {formatCurrency(remainingPaidAfterUndo)} • Status: {nextStatusAfterUndo}
+                      </span>
+                    </div>
+                  </div>
+                  {isSplitAllocation && (
+                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                      Note: This {formatCurrency(latestFullAmount)} direct payment also covered other entries ({formatCurrency(latestAllocated)} applied here). Undoing it cancels the full payment.
+                    </p>
+                  )}
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={undoSubmitting}
+                      onClick={() => {
+                        setUndoMode('purchase');
+                        setUndoError(null);
+                      }}
+                      className="text-[11px] font-medium text-gray-500 hover:text-red-600 underline underline-offset-2 transition-colors"
+                    >
+                      Or undo entire purchase entry instead →
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-gray-600">
+                    {activePayments.length > 0
+                      ? `This will reverse inventory changes, cancel all ${activePayments.length} linked payment${activePayments.length === 1 ? '' : 's'}, and mark the purchase as undone. The record remains visible for audit history.`
+                      : 'No active payments remain on this entry. This will reverse inventory changes and mark the purchase as undone. The record remains visible for audit history.'}
+                  </p>
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 p-3.5 text-xs space-y-1.5">
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-500">Undoing</span>
+                      <span className="font-semibold text-red-700">Entire Purchase Entry</span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-500">Invoice</span>
+                      <span className="font-semibold text-gray-900">{undoTarget.invoiceNumber || 'N/A'}</span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-500">Purchase Amount</span>
+                      <span className="font-semibold text-gray-900">
+                        {formatCurrency(entryTotal)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="text-gray-500">Date</span>
+                      <span className="font-semibold text-gray-900">{formatDateTime(undoTarget.purchaseDate)}</span>
+                    </div>
+                  </div>
+                  {activePayments.length > 0 && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={undoSubmitting}
+                        onClick={() => {
+                          setUndoMode('payment');
+                          setUndoError(null);
+                        }}
+                        className="text-[11px] font-medium text-amber-700 hover:text-amber-800 underline underline-offset-2 transition-colors"
+                      >
+                        ← Back to undo latest payment only
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Reason for undo *
+                </label>
+                <textarea
+                  value={undoReason}
+                  onChange={(e) => setUndoReason(e.target.value)}
+                  rows={3}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  placeholder={
+                    isPaymentMode
+                      ? 'e.g. Wrong payment amount or method entered'
+                      : 'e.g. Wrong quantity entered'
+                  }
+                  disabled={undoSubmitting}
+                />
+              </div>
+              {undoError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {undoError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-3 justify-end pt-3 border-t border-gray-100">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 px-4 text-xs font-medium"
+                disabled={undoSubmitting}
+                onClick={() => {
+                  setShowUndoModal(false);
+                  setUndoTarget(null);
+                  setUndoError(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className={`h-9 px-4 text-xs font-medium text-white shadow-sm ${isPaymentMode
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-red-600 hover:bg-red-700'
+                  }`}
+                disabled={undoSubmitting || !undoReason.trim()}
+                onClick={handleUndoPurchase}
+              >
+                {undoSubmitting
+                  ? 'Undoing...'
+                  : isPaymentMode
+                    ? 'Undo Latest Payment'
+                    : 'Confirm Undo Purchase'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  })()
+}
+
+{/* Add Balance Discount Modal (Gas Purchase Vendors) */ }
+{
+  showBalanceDiscountModal && vendor && (
+    <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50">
+      <div className="relative top-16 mx-auto p-0 border-0 w-11/12 max-w-md shadow-2xl rounded-xl bg-white overflow-hidden">
+        <div className="bg-white px-6 py-4 border-b flex items-center justify-between">
+          <div>
+            <h3 className="text-xl font-bold text-gray-900">Add Balance Discount</h3>
+            <p className="text-sm text-gray-500">
+              Reduce what you owe this vendor. Recorded in payment history and can be undone.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowBalanceDiscountModal(false)}
+            className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+          >
+            <XMarkIcon className="w-6 h-6" />
+          </button>
+        </div>
+
+        <form onSubmit={handleBalanceDiscountSubmit} className="p-6 space-y-4">
+          {balanceDiscountError && (
+            <div className="p-3 bg-red-50 border-l-4 border-red-500 rounded-lg">
+              <p className="text-sm font-medium text-red-800">{balanceDiscountError}</p>
+            </div>
+          )}
+
+          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900">
+            Balance owed:{' '}
+            <span className="font-semibold">{formatCurrency(getVendorOwedRupees())}</span>
+            . Does not deduct from cash/bank wallets or alter purchase prices.
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1.5">Date</label>
+              <Input
+                type="date"
+                value={balanceDiscountDate}
+                onChange={(e) => setBalanceDiscountDate(e.target.value)}
+                required
+                className="bg-white h-9 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1.5">Time</label>
+              <Input
+                type="time"
+                value={balanceDiscountTime}
+                onChange={(e) => setBalanceDiscountTime(e.target.value)}
+                required
+                className="bg-white h-9 text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1.5">Discount amount (Rs)</label>
+            <Input
+              type="number"
+              min="1"
+              step="1"
+              inputMode="numeric"
+              value={balanceDiscountAmount}
+              onChange={(e) => setBalanceDiscountAmount(e.target.value)}
+              placeholder="Enter discount amount"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={() => setBalanceDiscountAmount(String(getVendorOwedRupees()))}
+              className="mt-1.5 text-[11px] font-medium text-emerald-700 hover:text-emerald-800"
+            >
+              Use full owed ({formatCurrency(getVendorOwedRupees())})
+            </button>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1.5">Reason (optional)</label>
+            <Input
+              type="text"
+              value={balanceDiscountReason}
+              onChange={(e) => setBalanceDiscountReason(e.target.value)}
+              placeholder="e.g. Settlement concession, round-off discount"
+              className="h-9 text-sm"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2 border-t border-gray-200">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowBalanceDiscountModal(false)}
+              className="px-6 h-9 text-sm"
+              disabled={submittingBalanceDiscount}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              className="px-6 bg-emerald-600 hover:bg-emerald-700 h-9 text-sm"
+              disabled={submittingBalanceDiscount}
+            >
+              {submittingBalanceDiscount ? 'Saving...' : 'Save Discount'}
+            </Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+{/* Undo Balance Discount Modal */ }
+{
+  undoDiscountTarget && (
+    <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-sm overflow-y-auto h-full w-full z-50 flex items-center justify-center p-4">
+      <div className="relative mx-auto p-0 border-0 w-full max-w-md shadow-2xl rounded-xl bg-white overflow-hidden">
+        <div className="p-6 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-bold text-gray-900">Undo Balance Discount</h3>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Discount of {formatCurrency(Number(undoDiscountTarget.amount || 0))} will be reversed and added back to your owed balance.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUndoDiscountTarget(null)}
+              className="text-gray-400 hover:text-gray-600 p-1 rounded-md"
+            >
+              <XMarkIcon className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1.5">
+              Reason for undo <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              value={undoDiscountReason}
+              onChange={(e) => setUndoDiscountReason(e.target.value)}
+              rows={3}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+              placeholder="e.g. Wrong discount amount entered"
+              disabled={undoDiscountSubmitting}
+            />
+          </div>
+
+          {undoDiscountError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {undoDiscountError}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-3 pt-2 border-t border-gray-100">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-9 px-4 text-xs"
+              disabled={undoDiscountSubmitting}
+              onClick={() => setUndoDiscountTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-9 px-4 text-xs bg-amber-600 hover:bg-amber-700 text-white"
+              disabled={undoDiscountSubmitting || !undoDiscountReason.trim()}
+              onClick={handleUndoBalanceDiscount}
+            >
+              {undoDiscountSubmitting ? 'Undoing...' : 'Confirm Undo Discount'}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+{ confirmDialog }
+    </div >
   );
 }
 
