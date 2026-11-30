@@ -34,6 +34,7 @@ export async function GET(
               select: {
                 id: true,
                 status: true,
+                basePricePer11_8kg: true,
                 undoReason: true,
                 undoneAt: true,
                 undoneBy: true,
@@ -65,7 +66,7 @@ export async function GET(
     const totalPurchases = activePurchaseEntries.reduce(
       (sum, p) => sum + Number(p.totalPrice), 0
     );
-    
+
     // Calculate purchase-related payments (simplified since purchase_entries don't have payments relation)
     const totalPurchasePayments = 0; // Purchase entries don't have direct payment relations
 

@@ -28,6 +28,7 @@ export interface RecentPurchaseResponse {
   category: string;
   categoryName?: string;
   categorySlug?: string;
+  basePricePer11_8kg?: number | null;
   notes?: string | null;
   recordedBy?: string | null;
   vendor: {
@@ -81,6 +82,7 @@ export async function GET(request: NextRequest) {
         invoiceNumber: true,
         purchaseDate: true,
         totalAmount: true,
+        basePricePer11_8kg: true,
         status: true,
         notes: true,
         category: true,
@@ -187,6 +189,8 @@ export async function GET(request: NextRequest) {
         category: String(batch.category),
         categoryName: batch.vendor?.category?.name,
         categorySlug: batch.vendor?.category?.slug,
+        basePricePer11_8kg:
+          batch.basePricePer11_8kg != null ? Number(batch.basePricePer11_8kg) : null,
         notes: batch.notes,
         recordedBy: batch.createdByUser?.name || batch.createdByUser?.email || null,
         vendor: {

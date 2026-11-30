@@ -46,6 +46,7 @@ interface RecentPurchase {
   category: string;
   categoryName?: string;
   categorySlug?: string;
+  basePricePer11_8kg?: number | null;
   notes?: string | null;
   recordedBy?: string | null;
   vendor: {
@@ -307,6 +308,11 @@ export default function RecentVendorPurchases() {
                           <span className="text-[11px] font-normal text-slate-500">
                             ({purchase.items.length} {purchase.items.length === 1 ? 'item' : 'items'}, {totalItemUnits.toLocaleString()} units)
                           </span>
+                          {purchase.basePricePer11_8kg != null && purchase.basePricePer11_8kg > 0 && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200/70">
+                              11.8kg: {formatPrice(purchase.basePricePer11_8kg)}
+                            </span>
+                          )}
                         </div>
                         {purchase.items.length > 1 && (
                           <button
@@ -438,6 +444,12 @@ export default function RecentVendorPurchases() {
                   <span className="text-slate-500 block">Recorded By</span>
                   <span className="font-semibold text-slate-800">{selectedPurchase.recordedBy || 'System'}</span>
                 </div>
+                {selectedPurchase.basePricePer11_8kg != null && selectedPurchase.basePricePer11_8kg > 0 && (
+                  <div>
+                    <span className="text-slate-500 block">Price Per 11.8kg</span>
+                    <span className="font-semibold text-blue-700">{formatPrice(selectedPurchase.basePricePer11_8kg)}</span>
+                  </div>
+                )}
               </div>
 
               {/* Items Table */}

@@ -51,6 +51,7 @@ export async function GET(
           select: {
             id: true,
             status: true,
+            basePricePer11_8kg: true,
             undoReason: true,
             undoneAt: true,
             undoneBy: true,
@@ -93,7 +94,7 @@ export async function POST(
     const regionId = getActiveRegionId(request);
     const { id } = await params;
     const body = await request.json();
-    const { items, invoiceNumber, notes, purchaseDate, paidAmount, paymentMethod, totalAmount: requestTotalAmount } = body;
+    const { items, invoiceNumber, notes, purchaseDate, paidAmount, paymentMethod, totalAmount: requestTotalAmount, pricePer11_8kg } = body;
 
     console.log('Received purchase data:', {
       vendorId: id,
@@ -217,6 +218,20 @@ export async function POST(
 
       const categoryEnum = getCategoryEnum(vendor.category?.slug);
 
+      const parsedBasePrice11_8kg =
+        categoryEnum === 'GAS_PURCHASE' &&
+          pricePer11_8kg !== undefined &&
+          pricePer11_8kg !== null &&
+          pricePer11_8kg !== ''
+          ? Number(pricePer11_8kg)
+          : null;
+      const resolvedBasePricePer11_8kg =
+        parsedBasePrice11_8kg !== null &&
+          Number.isFinite(parsedBasePrice11_8kg) &&
+          parsedBasePrice11_8kg > 0
+          ? Math.round(parsedBasePrice11_8kg * 100) / 100
+          : null;
+
       const batch = await tx.vendorPurchaseBatch.create({
         data: {
           vendorId: id,
@@ -224,6 +239,7 @@ export async function POST(
           category: categoryEnum as any,
           purchaseDate: resolvedPurchaseDate,
           totalAmount,
+          basePricePer11_8kg: resolvedBasePricePer11_8kg,
           notes: notes || null,
           status: 'ACTIVE',
           createdBy: session.user.id,

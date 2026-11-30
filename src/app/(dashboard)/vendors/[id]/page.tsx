@@ -1496,7 +1496,11 @@ export default function VendorDetailPage() {
           purchaseDate: purchaseDateTime,
           paidAmount: purchaseFormData.paidAmount,
           paymentMethod: purchaseFormData.paymentMethod,
-          totalAmount: effectiveGrandTotal
+          totalAmount: effectiveGrandTotal,
+          ...(isGasPurchaseCategory(vendor?.category?.slug || '', vendor?.category?.name || '') &&
+            pricePer11_8kg > 0
+            ? { pricePer11_8kg }
+            : {}),
         })
       });
 
@@ -2977,12 +2981,12 @@ export default function VendorDetailPage() {
                             )}
                           <span
                             className={`px-2 py-0.5 text-xs font-medium rounded-full ${purchase.status === 'CANCELLED'
-                                ? 'bg-gray-100 text-gray-700'
-                                : purchase.status === 'PAID'
-                                  ? 'bg-green-100 text-green-700'
-                                  : purchase.status === 'PARTIAL'
-                                    ? 'bg-yellow-100 text-yellow-700'
-                                    : 'bg-red-100 text-red-700'
+                              ? 'bg-gray-100 text-gray-700'
+                              : purchase.status === 'PAID'
+                                ? 'bg-green-100 text-green-700'
+                                : purchase.status === 'PARTIAL'
+                                  ? 'bg-yellow-100 text-yellow-700'
+                                  : 'bg-red-100 text-red-700'
                               }`}
                           >
                             {purchase.status === 'CANCELLED' ? 'UNDONE' : purchase.status}
@@ -3068,6 +3072,17 @@ export default function VendorDetailPage() {
                             {formatCurrency(Number(purchase.totalPaid !== undefined ? purchase.totalPaid : 0))}
                           </div>
                         </div>
+
+                        {/* Base Gas Rate (Price Per 11.8kg) */}
+                        {purchase.purchaseBatch?.basePricePer11_8kg != null &&
+                          Number(purchase.purchaseBatch.basePricePer11_8kg) > 0 && (
+                            <div>
+                              <div className="text-xs text-gray-500 mb-1">Price Per 11.8kg</div>
+                              <div className="text-lg font-semibold text-blue-600">
+                                {formatCurrency(Number(purchase.purchaseBatch.basePricePer11_8kg))}
+                              </div>
+                            </div>
+                          )}
 
                       </div>
 
@@ -3170,11 +3185,10 @@ export default function VendorDetailPage() {
               <CardContent>
                 <form onSubmit={handleAddItem} className="space-y-4">
                   <div
-                    className={`rounded-lg border px-3.5 py-2.5 text-xs ${
-                      itemGuidance.isCylinderOrGas
+                    className={`rounded-lg border px-3.5 py-2.5 text-xs ${itemGuidance.isCylinderOrGas
                         ? 'border-blue-200 bg-blue-50 text-blue-900'
                         : 'border-amber-200 bg-amber-50 text-amber-900'
-                    }`}
+                      }`}
                   >
                     {itemGuidance.bannerText}
                   </div>
@@ -3395,8 +3409,8 @@ export default function VendorDetailPage() {
                           <div
                             key={payment.id}
                             className={`border rounded-lg p-4 transition-all ${isUndone
-                                ? 'bg-gray-50/70 border-gray-200 opacity-60'
-                                : 'bg-gradient-to-r from-gray-50 to-blue-50 border-gray-200 hover:shadow-md'
+                              ? 'bg-gray-50/70 border-gray-200 opacity-60'
+                              : 'bg-gradient-to-r from-gray-50 to-blue-50 border-gray-200 hover:shadow-md'
                               }`}
                           >
                             <div className="flex items-start justify-between">
@@ -3404,8 +3418,8 @@ export default function VendorDetailPage() {
                                 <div className="flex-shrink-0">
                                   <div
                                     className={`w-12 h-12 rounded-full flex items-center justify-center ${isUndone
-                                        ? 'bg-gray-200 text-gray-400'
-                                        : 'bg-gradient-to-br from-green-400 to-green-600 text-white shadow-lg'
+                                      ? 'bg-gray-200 text-gray-400'
+                                      : 'bg-gradient-to-br from-green-400 to-green-600 text-white shadow-lg'
                                       }`}
                                   >
                                     <BanknotesIcon className="h-6 w-6" />
@@ -3421,10 +3435,10 @@ export default function VendorDetailPage() {
                                     </h4>
                                     <span
                                       className={`px-3 py-1 text-xs font-semibold rounded-full ${isUndone
-                                          ? 'bg-gray-100 text-gray-500 border border-gray-200'
-                                          : payment.status === 'COMPLETED'
-                                            ? 'bg-green-100 text-green-800 border border-green-200'
-                                            : 'bg-yellow-100 text-yellow-800 border border-yellow-200'
+                                        ? 'bg-gray-100 text-gray-500 border border-gray-200'
+                                        : payment.status === 'COMPLETED'
+                                          ? 'bg-green-100 text-green-800 border border-green-200'
+                                          : 'bg-yellow-100 text-yellow-800 border border-yellow-200'
                                         }`}
                                     >
                                       {isUndone ? 'UNDONE' : payment.status}
@@ -3649,11 +3663,10 @@ export default function VendorDetailPage() {
 
               <form onSubmit={handleUpdateItem} className="space-y-4">
                 <div
-                  className={`rounded-lg border px-3.5 py-2.5 text-xs ${
-                    itemGuidance.isCylinderOrGas
+                  className={`rounded-lg border px-3.5 py-2.5 text-xs ${itemGuidance.isCylinderOrGas
                       ? 'border-blue-200 bg-blue-50 text-blue-900'
                       : 'border-amber-200 bg-amber-50 text-amber-900'
-                  }`}
+                    }`}
                 >
                   {itemGuidance.bannerText}
                 </div>
@@ -4170,8 +4183,8 @@ export default function VendorDetailPage() {
                     type="button"
                     size="sm"
                     className={`h-9 px-4 text-xs font-medium text-white shadow-sm ${isPaymentMode
-                        ? 'bg-amber-600 hover:bg-amber-700'
-                        : 'bg-red-600 hover:bg-red-700'
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-red-600 hover:bg-red-700'
                       }`}
                     disabled={undoSubmitting || !undoReason.trim()}
                     onClick={handleUndoPurchase}

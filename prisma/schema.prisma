@@ -452,9 +452,11 @@ model VendorPurchaseBatch {
   vendorId      String
   invoiceNumber String?
   category      VendorCategory
-  purchaseDate  DateTime
-  totalAmount   Decimal                  @db.Decimal(15, 2)
-  notes         String?
+  purchaseDate       DateTime
+  totalAmount        Decimal                  @db.Decimal(15, 2)
+  /// Optional base gas rate per 11.8kg entered on the gas purchase form (display/audit only).
+  basePricePer11_8kg Decimal?                 @db.Decimal(10, 2)
+  notes              String?
   status        VendorPurchaseBatchStatus @default(ACTIVE)
   createdBy     String
   regionId      String?
