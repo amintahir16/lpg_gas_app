@@ -320,7 +320,7 @@ export default function CustomersPage() {
         <CardContent className="p-0">
           {loading && customers.length === 0 ? (
             <div className="p-4">
-              <TableSkeleton rows={6} cols={5} hasSearch={false} />
+              <TableSkeleton rows={6} cols={4} hasSearch={false} />
             </div>
           ) : customers.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
@@ -338,10 +338,9 @@ export default function CustomersPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead className="font-semibold text-gray-700">Name</TableHead>
-                    <TableHead className="font-semibold text-gray-700">Phone</TableHead>
+                    <TableHead className="font-semibold text-gray-700">Status</TableHead>
                     <TableHead className="font-semibold text-gray-700">Type</TableHead>
                     <TableHead className="font-semibold text-gray-700">Credit Limit</TableHead>
-                    <TableHead className="font-semibold text-gray-700 text-center">Status</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -358,7 +357,12 @@ export default function CustomersPage() {
                       }}
                     >
                       <TableCell className="font-semibold text-gray-900">{customer.name}</TableCell>
-                      <TableCell className="text-gray-700">{customer.phone}</TableCell>
+                      <TableCell>
+                        <div className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium border ${customer.isActive ? 'bg-green-50 text-green-700 border-green-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${customer.isActive ? 'bg-green-500' : 'bg-gray-400'}`}></span>
+                          {customer.isActive ? 'Active' : 'Inactive'}
+                        </div>
+                      </TableCell>
                       <TableCell>
                         <Badge variant={getCustomerTypeColor(customer.type) as any} className="font-semibold">
                           {getCustomerTypeDisplay(customer)}
@@ -366,12 +370,6 @@ export default function CustomersPage() {
                       </TableCell>
                       <TableCell className="font-semibold text-gray-900">
                         Rs {(Number(customer.creditLimit) || 0).toFixed(2)}
-                      </TableCell>
-                      <TableCell className="text-center">
-                        <div className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium border ${customer.isActive ? 'bg-green-50 text-green-700 border-green-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${customer.isActive ? 'bg-green-500' : 'bg-gray-400'}`}></span>
-                          {customer.isActive ? 'Active' : 'Inactive'}
-                        </div>
                       </TableCell>
                     </TableRow>
                   ))}

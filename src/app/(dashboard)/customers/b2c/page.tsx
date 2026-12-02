@@ -557,6 +557,7 @@ export default function B2CCustomersPage() {
                 <TableHeader className="bg-gray-50">
                   <TableRow>
                     <TableHead className="font-semibold text-gray-700 w-[200px]">Customer</TableHead>
+                    <TableHead className="font-semibold text-gray-700 text-center w-[100px]">Status</TableHead>
 
                     {/* Dynamic Cylinder Columns */}
                     {cylinderTypes.map(type => (
@@ -568,7 +569,6 @@ export default function B2CCustomersPage() {
                     {session?.user?.role === 'SUPER_ADMIN' && (
                       <TableHead className="font-semibold text-gray-700 text-right w-[120px]">Profit</TableHead>
                     )}
-                    <TableHead className="font-semibold text-gray-700 text-center w-[100px]">Status</TableHead>
                     <TableHead className="font-semibold text-gray-700 text-center w-[100px]">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -585,6 +585,12 @@ export default function B2CCustomersPage() {
                           {customer.email && (
                             <div className="text-xs text-gray-500 mt-0.5">{customer.email}</div>
                           )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <div className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium border ${customer.isActive ? 'bg-green-50 text-green-700 border-green-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${customer.isActive ? 'bg-green-500' : 'bg-gray-400'}`}></span>
+                          {customer.isActive ? 'Active' : 'Inactive'}
                         </div>
                       </TableCell>
 
@@ -607,12 +613,6 @@ export default function B2CCustomersPage() {
                           {formatCurrency(customer.totalProfit)}
                         </TableCell>
                       )}
-                      <TableCell className="text-center">
-                        <div className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium border ${customer.isActive ? 'bg-green-50 text-green-700 border-green-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${customer.isActive ? 'bg-green-500' : 'bg-gray-400'}`}></span>
-                          {customer.isActive ? 'Active' : 'Inactive'}
-                        </div>
-                      </TableCell>
                       <TableCell>
                         <div className="flex justify-center space-x-1">
                           <Button
