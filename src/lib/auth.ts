@@ -3,6 +3,11 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import { prisma } from '@/lib/db';
 import bcrypt from 'bcryptjs';
 import { checkRateLimit } from '@/lib/rateLimit';
+import {
+  buildOrderedRegionIds,
+  computePasswordSignature,
+  hasSessionClaimsDrift,
+} from '@/lib/session-validation';
 
 /**
  * Per-email login throttle.
@@ -82,18 +87,7 @@ export const authOptions: NextAuthOptions = {
           }
 
           // Compute the union of accessible region ids (primary first).
-          const accessibleIds: string[] = [];
-          const seen = new Set<string>();
-          if (user.regionId) {
-            seen.add(user.regionId);
-            accessibleIds.push(user.regionId);
-          }
-          for (const ur of user.userRegions) {
-            if (!seen.has(ur.regionId)) {
-              seen.add(ur.regionId);
-              accessibleIds.push(ur.regionId);
-            }
-          }
+          const accessibleIds = buildOrderedRegionIds(user.regionId, user.userRegions);
 
           return {
             id: user.id,
@@ -102,6 +96,7 @@ export const authOptions: NextAuthOptions = {
             role: user.role,
             regionId: user.regionId ?? null,
             regionIds: accessibleIds,
+            pwSig: computePasswordSignature(user.password),
           };
         } catch (error) {
           console.error('NextAuth authorize error:', error);
@@ -119,94 +114,101 @@ export const authOptions: NextAuthOptions = {
   },
   callbacks: {
     async jwt({ token, user, trigger }) {
+      let sessionInvalidated = false;
       try {
         if (user) {
           token.role = (user as { role?: string }).role;
           token.regionId = (user as { regionId?: string | null }).regionId ?? null;
           token.regionIds = (user as { regionIds?: string[] }).regionIds ?? [];
+          token.pwSig = (user as { pwSig?: string }).pwSig;
+          return token;
         }
-        // Re-fetch the latest assigned regions from DB on session update so a
-        // SUPER_ADMIN reassignment of an ADMIN takes effect on next request.
-        if (trigger === 'update' && token.sub) {
-          try {
-            const dbUser = await prisma.user.findUnique({
-              where: { id: token.sub },
-              select: {
-                regionId: true,
-                role: true,
-                isActive: true,
-                userRegions: { select: { regionId: true } },
-              },
-            });
-            if (dbUser) {
-              token.role = dbUser.role;
-              token.regionId = dbUser.regionId ?? null;
-              const seen = new Set<string>();
-              const ids: string[] = [];
-              if (dbUser.regionId) {
-                seen.add(dbUser.regionId);
-                ids.push(dbUser.regionId);
+
+          // Verify on subsequent requests that the user is still active and their
+          // role, password, and branch assignments have not changed; if any did,
+          // expire the session so they must re-authenticate.
+          if (token.sub) {
+            try {
+              const dbUser = await prisma.user.findUnique({
+                where: { id: token.sub },
+                select: {
+                  regionId: true,
+                  role: true,
+                  isActive: true,
+                  password: true,
+                  userRegions: { select: { regionId: true } },
+                },
+              });
+              if (
+                hasSessionClaimsDrift({
+                  dbUser,
+                  tokenRole: token.role as string | undefined,
+                  tokenRegionId: (token as { regionId?: string | null }).regionId,
+                  tokenRegionIds: (token as { regionIds?: string[] }).regionIds,
+                  tokenPwSig: (token as { pwSig?: string }).pwSig,
+                })
+              ) {
+                sessionInvalidated = true;
+              } else if (trigger === 'update' && dbUser) {
+                token.regionId = dbUser.regionId ?? null;
+                token.regionIds = buildOrderedRegionIds(dbUser.regionId, dbUser.userRegions);
               }
-              for (const ur of dbUser.userRegions) {
-                if (!seen.has(ur.regionId)) {
-                  seen.add(ur.regionId);
-                  ids.push(ur.regionId);
-                }
-              }
-              token.regionIds = ids;
+            } catch {
+              // ignore transient DB errors – keep existing token claims
             }
-          } catch {
-            // ignore – keep existing token claims
           }
+        } catch (error) {
+          console.error('NextAuth JWT callback error:', error);
+          return token;
+        }
+
+        if (sessionInvalidated) {
+          throw new Error('Session invalidated: user role or status changed');
         }
         return token;
-      } catch (error) {
-        console.error('NextAuth JWT callback error:', error);
-        return token;
-      }
-    },
+      },
     async session({ session, token }) {
-      try {
-        if (token) {
-          session.user.id = token.sub!;
-          session.user.role = token.role as string;
-          (session.user as { regionId?: string | null }).regionId =
-            (token as { regionId?: string | null }).regionId ?? null;
-          (session.user as { regionIds?: string[] }).regionIds =
-            (token as { regionIds?: string[] }).regionIds ?? [];
+        try {
+          if (token) {
+            session.user.id = token.sub!;
+            session.user.role = token.role as string;
+            (session.user as { regionId?: string | null }).regionId =
+              (token as { regionId?: string | null }).regionId ?? null;
+            (session.user as { regionIds?: string[] }).regionIds =
+              (token as { regionIds?: string[] }).regionIds ?? [];
+          }
+          return session;
+        } catch (error) {
+          console.error('NextAuth session callback error:', error);
+          return session;
         }
-        return session;
-      } catch (error) {
-        console.error('NextAuth session callback error:', error);
-        return session;
+      },
+    },
+    pages: {
+      signIn: '/login',
+    },
+    debug: process.env.NODE_ENV === 'development',
+    logger: {
+      error(code, metadata) {
+        console.error('NextAuth error:', code, metadata);
+      },
+      warn(code) {
+        console.warn('NextAuth warning:', code);
+      },
+      debug(code, metadata) {
+        if (process.env.NODE_ENV === 'development') {
+          console.log('NextAuth debug:', code, metadata);
+        }
       }
     },
-  },
-  pages: {
-    signIn: '/login',
-  },
-  debug: process.env.NODE_ENV === 'development',
-  logger: {
-    error(code, metadata) {
-      console.error('NextAuth error:', code, metadata);
-    },
-    warn(code) {
-      console.warn('NextAuth warning:', code);
-    },
-    debug(code, metadata) {
-      if (process.env.NODE_ENV === 'development') {
-        console.log('NextAuth debug:', code, metadata);
-      }
+    events: {
+      async signIn({ user }) {
+        // Avoid logging the email/PII at info level. If you need login auditing
+        // it should go through the activity log instead.
+        console.info('NextAuth signIn for user id:', user.id);
+      },
+      async signOut() {
+        console.info('NextAuth signOut');
+      },
     }
-  },
-  events: {
-    async signIn({ user }) {
-      // Avoid logging the email/PII at info level. If you need login auditing
-      // it should go through the activity log instead.
-      console.info('NextAuth signIn for user id:', user.id);
-    },
-    async signOut() {
-      console.info('NextAuth signOut');
-    },
-  }
-}; 
+  }; 

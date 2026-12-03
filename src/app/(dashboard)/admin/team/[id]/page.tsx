@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, use } from 'react';
+import { Fragment, useState, useEffect, useMemo, useRef, use } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import {
@@ -12,6 +12,7 @@ import {
     PencilIcon,
     TrashIcon,
     ArrowLeftIcon,
+    ArrowPathIcon,
     BanknotesIcon,
     UserPlusIcon,
     UserMinusIcon,
@@ -26,10 +27,13 @@ import {
     PencilSquareIcon,
     ArrowsPointingOutIcon,
     ArrowsPointingInIcon,
+    ChevronRightIcon,
+    ChevronDownIcon,
 } from '@heroicons/react/24/outline';
 import { StarIcon as StarIconSolid } from '@heroicons/react/24/solid';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CustomSelect } from '@/components/ui/select-custom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -44,6 +48,14 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import RegionMultiSelect from '@/components/RegionMultiSelect';
+import { formatPaymentMethodLabel } from '@/lib/payment-methods';
+import { FinancialPeriodFilter } from '@/components/FinancialPeriodFilter';
+import {
+    buildFinancialPeriodQuery,
+    resolveFinancialPeriod,
+    todayLocalDate,
+    type FinancialPeriodMode,
+} from '@/lib/financial-period';
 
 interface ActivityLog {
     id: string;
@@ -198,6 +210,9 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
         email: '',
         phone: '',
         cnic: '',
+        role: 'ADMIN' as 'ADMIN' | 'DELIVERY_GUY',
+        newPassword: '',
+        confirmPassword: '',
         isActive: true,
         regionIds: [] as string[],
     });
@@ -208,6 +223,78 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
     const [isLoadingAllActivity, setIsLoadingAllActivity] = useState(false);
     const profileCardRef = useRef<HTMLDivElement | null>(null);
     const [profileCardHeight, setProfileCardHeight] = useState<number | null>(null);
+    const [expandedSalaryMonths, setExpandedSalaryMonths] = useState<Record<string, boolean>>({});
+    const [period, setPeriod] = useState<FinancialPeriodMode>('all');
+    const [date, setDate] = useState(todayLocalDate);
+    const [month, setMonth] = useState(new Date().getMonth() + 1);
+    const [year, setYear] = useState(new Date().getFullYear());
+    const [isFilteringRecords, setIsFilteringRecords] = useState(false);
+    const filterInitRef = useRef(false);
+
+    const periodQuery = useMemo(
+        () => buildFinancialPeriodQuery({ period, date, month, year }),
+        [period, date, month, year]
+    );
+    const resolvedPeriod = useMemo(
+        () => resolveFinancialPeriod({ period, date, month, year }),
+        [period, date, month, year]
+    );
+
+    const groupedSalaryRecords = useMemo(() => {
+        const groups = new Map<string, {
+            key: string;
+            year: number;
+            month: number;
+            monthLabel: string;
+            records: SalaryRecord[];
+            totalAmount: number;
+            latestPaidDate: string;
+            methods: string[];
+        }>();
+
+        for (const record of salaryRecords) {
+            const key = `${record.year}-${String(record.month).padStart(2, '0')}`;
+            const existing = groups.get(key);
+            if (!existing) {
+                groups.set(key, {
+                    key,
+                    year: record.year,
+                    month: record.month,
+                    monthLabel: record.monthLabel,
+                    records: [record],
+                    totalAmount: Number(record.amount) || 0,
+                    latestPaidDate: record.paidDate,
+                    methods: [record.paymentMethod],
+                });
+                continue;
+            }
+            existing.records.push(record);
+            existing.totalAmount += Number(record.amount) || 0;
+            if (new Date(record.paidDate) > new Date(existing.latestPaidDate)) {
+                existing.latestPaidDate = record.paidDate;
+            }
+            if (!existing.methods.includes(record.paymentMethod)) {
+                existing.methods.push(record.paymentMethod);
+            }
+        }
+
+        return Array.from(groups.values())
+            .sort((a, b) => (b.year !== a.year ? b.year - a.year : b.month - a.month))
+            .map((group) => ({
+                ...group,
+                records: [...group.records].sort(
+                    (a, b) => new Date(b.paidDate).getTime() - new Date(a.paidDate).getTime()
+                ),
+                methodDisplay:
+                    group.methods.length === 1
+                        ? formatPaymentMethodLabel(group.methods[0])
+                        : `${group.methods.length} methods`,
+            }));
+    }, [salaryRecords]);
+
+    const toggleSalaryMonth = (key: string) => {
+        setExpandedSalaryMonths((prev) => ({ ...prev, [key]: !prev[key] }));
+    };
 
     useEffect(() => {
         const node = profileCardRef.current;
@@ -224,38 +311,43 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
         return () => observer.disconnect();
     }, [member]);
 
-    const fetchMemberDetails = async () => {
-        setIsLoading(true);
+    const buildEditFormData = (data: TeamMember) => {
+        const nameParts = data.name ? data.name.split(' ') : [];
+        // Seed regionIds from the API's canonical accessible list
+        // (primary first), falling back to the legacy single regionId.
+        const seededRegionIds: string[] = Array.isArray(data.regions) && data.regions.length > 0
+            ? data.regions.map((r: BranchSummary) => r.id)
+            : data.regionId ? [data.regionId] : [];
+
+        return {
+            firstName: data.firstName || nameParts[0] || '',
+            lastName: data.lastName || nameParts.slice(1).join(' ') || '',
+            email: data.email || '',
+            phone: data.phone || '',
+            cnic: data.cnic || '',
+            role: (data.role === 'DELIVERY_GUY' ? 'DELIVERY_GUY' : 'ADMIN') as 'ADMIN' | 'DELIVERY_GUY',
+            newPassword: '',
+            confirmPassword: '',
+            isActive: data.isActive,
+            regionIds: seededRegionIds,
+        };
+    };
+
+    const fetchMemberDetails = async (options?: { silent?: boolean }) => {
+        if (!options?.silent) {
+            setIsLoading(true);
+        }
         try {
             const [memberRes, logsRes, salaryRes] = await Promise.all([
                 fetch(`/api/admin/team/${id}`),
-                fetch(`/api/admin/team/${id}/activity`),
-                fetch(`/api/admin/team/${id}/salaries`)
+                fetch(`/api/admin/team/${id}/activity?${periodQuery}`),
+                fetch(`/api/admin/team/${id}/salaries?${periodQuery}`)
             ]);
 
             if (memberRes.ok) {
                 const data = await memberRes.json();
                 setMember(data);
-
-                const nameParts = data.name ? data.name.split(' ') : [];
-                const fallbackFirstName = nameParts[0] || '';
-                const fallbackLastName = nameParts.slice(1).join(' ') || '';
-
-                // Seed regionIds from the API's canonical accessible list
-                // (primary first), falling back to the legacy single regionId.
-                const seededRegionIds: string[] = Array.isArray(data.regions) && data.regions.length > 0
-                    ? data.regions.map((r: BranchSummary) => r.id)
-                    : data.regionId ? [data.regionId] : [];
-
-                setFormData({
-                    firstName: data.firstName || fallbackFirstName,
-                    lastName: data.lastName || fallbackLastName,
-                    email: data.email || '',
-                    phone: data.phone || '',
-                    cnic: data.cnic || '',
-                    isActive: data.isActive,
-                    regionIds: seededRegionIds,
-                });
+                setFormData(buildEditFormData(data));
             }
 
             if (logsRes.ok) {
@@ -271,13 +363,48 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
         } catch (error) {
             console.error('Failed to fetch member details', error);
         } finally {
-            setIsLoading(false);
+            if (!options?.silent) {
+                setIsLoading(false);
+            }
+        }
+    };
+
+    const fetchFilteredRecords = async () => {
+        setIsFilteringRecords(true);
+        try {
+            const logsUrl = `/api/admin/team/${id}/activity?${periodQuery}${activityLogExpanded ? '&all=true' : ''}`;
+            const [logsRes, salaryRes] = await Promise.all([
+                fetch(logsUrl),
+                fetch(`/api/admin/team/${id}/salaries?${periodQuery}`),
+            ]);
+            if (logsRes.ok) {
+                const logs = await logsRes.json();
+                setActivityLogs(logs);
+                setHasLoadedAllActivity(activityLogExpanded);
+            }
+            if (salaryRes.ok) {
+                const salaries = await salaryRes.json();
+                setSalaryRecords(salaries);
+            }
+        } catch (error) {
+            console.error('Failed to filter member records', error);
+        } finally {
+            setIsFilteringRecords(false);
         }
     };
 
     useEffect(() => {
+        filterInitRef.current = false;
         fetchMemberDetails();
     }, [id]);
+
+    useEffect(() => {
+        if (!filterInitRef.current) {
+            filterInitRef.current = true;
+            return;
+        }
+        fetchFilteredRecords();
+    }, [periodQuery]);
 
     useEffect(() => {
         (async () => {
@@ -299,7 +426,7 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
         if (nextExpanded && !hasLoadedAllActivity && !isLoadingAllActivity) {
             setIsLoadingAllActivity(true);
             try {
-                const res = await fetch(`/api/admin/team/${id}/activity?all=true`);
+                const res = await fetch(`/api/admin/team/${id}/activity?all=true&${periodQuery}`);
                 if (res.ok) {
                     const allLogs = await res.json();
                     if (Array.isArray(allLogs)) {
@@ -330,17 +457,35 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
 
     const handleUpdate = async (e: React.FormEvent) => {
         e.preventDefault();
-        setIsSubmitting(true);
         setError('');
 
+        if (formData.newPassword || formData.confirmPassword) {
+            if (formData.newPassword.length < 6) {
+                setError('New password must be at least 6 characters.');
+                return;
+            }
+            if (formData.newPassword !== formData.confirmPassword) {
+                setError('New passwords do not match.');
+                return;
+            }
+        }
+
+        setIsSubmitting(true);
+
         try {
-            const payload: Record<string, unknown> = { ...formData };
-            // Only send branch assignments for ADMIN or DELIVERY_GUY — SUPER_ADMINs aren't
-            // region-scoped, so the API ignores `regionIds` for them anyway.
+            const { newPassword, confirmPassword: _confirmPassword, ...restFormData } = formData;
+            const payload: Record<string, unknown> = { ...restFormData };
+            if (newPassword) {
+                payload.password = newPassword;
+            }
+            // Only send role and branch assignments for ADMIN or DELIVERY_GUY — SUPER_ADMINs
+            // aren't region-scoped and cannot be downgraded from this modal.
             if (member?.role !== 'ADMIN' && member?.role !== 'DELIVERY_GUY') {
                 delete payload.regionIds;
+                delete payload.role;
             } else {
                 payload.regionIds = formData.regionIds;
+                payload.role = formData.role;
             }
 
             const response = await fetch(`/api/admin/team/${id}`, {
@@ -354,8 +499,8 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                 throw new Error(data.error || 'Failed to update admin');
             }
 
+            await fetchMemberDetails({ silent: true });
             setIsEditDialogOpen(false);
-            fetchMemberDetails();
         } catch (err: unknown) {
             setError(err instanceof Error ? err.message : 'Update failed');
         } finally {
@@ -400,15 +545,27 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
 
     return (
         <div className="space-y-6 max-w-6xl mx-auto">
-            <Button
-                variant="outline"
-                size="sm"
-                onClick={() => router.back()}
-                className="flex items-center justify-center h-9 w-9 p-0 shrink-0 mb-4"
-                aria-label="Back"
-            >
-                <ArrowLeftIcon className="w-4 h-4" />
-            </Button>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => router.back()}
+                    className="flex items-center justify-center h-9 w-9 p-0 shrink-0"
+                    aria-label="Back"
+                >
+                    <ArrowLeftIcon className="w-4 h-4" />
+                </Button>
+                <FinancialPeriodFilter
+                    period={period}
+                    date={date}
+                    month={month}
+                    year={year}
+                    onPeriodChange={setPeriod}
+                    onDateChange={setDate}
+                    onMonthChange={setMonth}
+                    onYearChange={setYear}
+                />
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:items-start">
                 {/* Profile Card */}
@@ -460,8 +617,8 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                                                     <span
                                                         key={r.id}
                                                         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${r.isPrimary
-                                                                ? 'border-blue-300 bg-blue-50 text-blue-800'
-                                                                : 'border-gray-200 bg-gray-50 text-gray-700'
+                                                            ? 'border-blue-300 bg-blue-50 text-blue-800'
+                                                            : 'border-gray-200 bg-gray-50 text-gray-700'
                                                             }`}
                                                         title={r.isPrimary ? 'Primary (auto-selected on login)' : undefined}
                                                     >
@@ -493,7 +650,16 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                         </div>
 
                         <div className="pt-2 flex space-x-2">
-                            <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+                            <Dialog
+                                open={isEditDialogOpen}
+                                onOpenChange={(open) => {
+                                    setIsEditDialogOpen(open);
+                                    if (open && member) {
+                                        setError('');
+                                        setFormData(buildEditFormData(member));
+                                    }
+                                }}
+                            >
                                 <DialogTrigger asChild>
                                     <Button variant="outline" size="sm" className="flex-1 border-blue-200 text-blue-700 hover:bg-blue-50 h-8 text-xs">
                                         <PencilIcon className="w-3 h-3 mr-2" />
@@ -507,7 +673,7 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                                             Update the admin's personal information and account status.
                                         </DialogDescription>
                                     </DialogHeader>
-                                    <form onSubmit={handleUpdate} className="space-y-4 px-6 pb-6 pt-4">
+                                    <form onSubmit={handleUpdate} className="space-y-4 px-6 pb-6 pt-4 max-h-[80vh] overflow-y-auto">
                                         {error && (
                                             <div className="p-3 text-xs font-medium text-red-600 bg-red-50 rounded-md border border-red-200">
                                                 {error}
@@ -535,31 +701,54 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                                             </div>
                                         </div>
 
-                                        <div className="space-y-1.5">
-                                            <Label className="text-xs font-medium text-gray-700">Phone</Label>
-                                            <div className="relative">
-                                                <PhoneIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                                                <Input
-                                                    name="phone"
-                                                    value={formData.phone}
-                                                    onChange={handleInputChange}
-                                                    className="pl-9 h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
-                                                />
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div className="space-y-1.5">
+                                                <Label className="text-xs font-medium text-gray-700">Phone</Label>
+                                                <div className="relative">
+                                                    <PhoneIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                                                    <Input
+                                                        name="phone"
+                                                        value={formData.phone}
+                                                        onChange={handleInputChange}
+                                                        className="pl-9 h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            <div className="space-y-1.5">
+                                                <Label className="text-xs font-medium text-gray-700">CNIC</Label>
+                                                <div className="relative">
+                                                    <IdentificationIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                                                    <Input
+                                                        name="cnic"
+                                                        value={formData.cnic}
+                                                        onChange={handleInputChange}
+                                                        className="pl-9 h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
+                                                    />
+                                                </div>
                                             </div>
                                         </div>
 
-                                        <div className="space-y-1.5">
-                                            <Label className="text-xs font-medium text-gray-700">CNIC</Label>
-                                            <div className="relative">
-                                                <IdentificationIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                                                <Input
-                                                    name="cnic"
-                                                    value={formData.cnic}
-                                                    onChange={handleInputChange}
-                                                    className="pl-9 h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
+                                        {(member.role === 'ADMIN' || member.role === 'DELIVERY_GUY') && (
+                                            <div className="space-y-1.5">
+                                                <Label className="text-xs font-medium text-gray-700">Role</Label>
+                                                <CustomSelect
+                                                    name="role"
+                                                    value={formData.role}
+                                                    onChange={(val) => setFormData(prev => ({ ...prev, role: val as 'ADMIN' | 'DELIVERY_GUY' }))}
+                                                    options={[
+                                                        { value: 'ADMIN', label: 'Admin (Full Operational Access)' },
+                                                        { value: 'DELIVERY_GUY', label: 'Delivery Guy (Customers & Reports Only)' },
+                                                    ]}
+                                                    buttonClassName="h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
                                                 />
+                                                <p className="text-[11px] text-gray-500 leading-snug">
+                                                    {formData.role === 'DELIVERY_GUY'
+                                                        ? 'Delivery Guy is restricted exclusively to the Customers page and transaction report downloads.'
+                                                        : 'Admin has operational access to dashboard, customers, inventory, expenses, and reports.'}
+                                                </p>
                                             </div>
-                                        </div>
+                                        )}
 
                                         {(member.role === 'ADMIN' || member.role === 'DELIVERY_GUY') && (
                                             <div className="space-y-1.5">
@@ -578,6 +767,37 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                                                     <StarIconSolid className="inline-block h-3 w-3 mx-0.5 text-amber-500 align-text-top" />
                                                     on any chip to make it primary. Removing all branches forces a re-login until reassigned.
                                                 </p>
+                                            </div>
+                                        )}
+
+                                        {session?.user?.role === 'SUPER_ADMIN' && (
+                                            <div className="grid grid-cols-2 gap-4">
+                                                <div className="space-y-1.5">
+                                                    <Label htmlFor="edit-new-password" className="text-xs font-medium text-gray-700">New Password</Label>
+                                                    <Input
+                                                        id="edit-new-password"
+                                                        name="newPassword"
+                                                        type="password"
+                                                        value={formData.newPassword}
+                                                        onChange={handleInputChange}
+                                                        placeholder="Min 6 chars (optional)"
+                                                        className="h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
+                                                        autoComplete="new-password"
+                                                    />
+                                                </div>
+                                                <div className="space-y-1.5">
+                                                    <Label htmlFor="edit-confirm-password" className="text-xs font-medium text-gray-700">Confirm New Password</Label>
+                                                    <Input
+                                                        id="edit-confirm-password"
+                                                        name="confirmPassword"
+                                                        type="password"
+                                                        value={formData.confirmPassword}
+                                                        onChange={handleInputChange}
+                                                        placeholder="Confirm new password"
+                                                        className="h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
+                                                        autoComplete="new-password"
+                                                    />
+                                                </div>
                                             </div>
                                         )}
 
@@ -602,7 +822,14 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
                                                 Cancel
                                             </Button>
                                             <Button type="submit" disabled={isSubmitting} size="sm" className="bg-blue-600 hover:bg-blue-700 h-9 px-6 shadow-sm">
-                                                Save Changes
+                                                {isSubmitting ? (
+                                                    <>
+                                                        <ArrowPathIcon className="w-4 h-4 mr-2 animate-spin" />
+                                                        Saving...
+                                                    </>
+                                                ) : (
+                                                    'Save Changes'
+                                                )}
                                             </Button>
                                         </DialogFooter>
                                     </form>
@@ -824,51 +1051,136 @@ export default function AdminProfilePage({ params }: { params: Promise<{ id: str
             </div>
 
             {/* Salary Payment History */}
-            {salaryRecords.length > 0 && (
-                <Card className="shadow-sm border-t-4 border-t-emerald-500">
-                    <CardHeader>
-                        <CardTitle className="text-lg flex items-center">
-                            <BanknotesIcon className="w-5 h-5 mr-2 text-emerald-600" />
-                            Salary Payment History
-                        </CardTitle>
-                        <CardDescription>
-                            All salary payments recorded for {member.name}
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="overflow-x-auto">
-                            <Table className="min-w-[550px]">
-                                <TableHeader>
-                                    <TableRow className="bg-gray-50/50">
-                                        <TableHead className="font-semibold">Month</TableHead>
-                                        <TableHead className="font-semibold text-right">Amount</TableHead>
-                                        <TableHead className="font-semibold">Payment Method</TableHead>
-                                        <TableHead className="font-semibold">Paid Date</TableHead>
-                                        <TableHead className="font-semibold">Notes</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {salaryRecords.map((record) => (
-                                        <TableRow key={record.id}>
-                                            <TableCell className="font-medium">{record.monthLabel}</TableCell>
-                                            <TableCell className="text-right font-bold text-emerald-700">
-                                                {new Intl.NumberFormat('en-PK', { style: 'currency', currency: 'PKR', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(record.amount)}
-                                            </TableCell>
-                                            <TableCell>
-                                                <Badge variant="outline">{record.paymentMethod}</Badge>
-                                            </TableCell>
-                                            <TableCell className="text-gray-600" suppressHydrationWarning>
-                                                {new Date(record.paidDate).toLocaleDateString('en-PK', { year: 'numeric', month: 'short', day: 'numeric' })}
-                                            </TableCell>
-                                            <TableCell className="text-gray-500 text-sm">{record.notes || '—'}</TableCell>
-                                        </TableRow>
-                                    ))}
-                                </TableBody>
-                            </Table>
-                        </div>
-                    </CardContent>
-                </Card>
-            )}
+                {(salaryRecords.length > 0 || period !== 'all') && (
+                    <Card className="shadow-sm border-t-4 border-t-emerald-500">
+                        <CardHeader>
+                            <CardTitle className="text-lg flex items-center">
+                                <BanknotesIcon className="w-5 h-5 mr-2 text-emerald-600" />
+                                Salary Payment History
+                            </CardTitle>
+                            <CardDescription>
+                                {period === 'all'
+                                    ? `Last 5 months of salary totals recorded for ${member.name}. Click a month to expand individual payments.`
+                                    : `Salary payments for ${member.name} in ${resolvedPeriod.label}. Click a month to expand individual payments.`}
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            {isFilteringRecords && salaryRecords.length === 0 ? (
+                                <div className="py-6 text-center text-gray-500">Loading...</div>
+                            ) : salaryRecords.length === 0 ? (
+                                <div className="py-6 text-center text-gray-500">
+                                    No salary records found for {resolvedPeriod.label}
+                                </div>
+                            ) : (
+                                <div className="overflow-x-auto">
+                                    <Table className="min-w-[550px]">
+                                        <TableHeader>
+                                            <TableRow className="bg-gray-50/50">
+                                                <TableHead className="font-semibold">Month</TableHead>
+                                                <TableHead className="font-semibold text-right">Amount</TableHead>
+                                                <TableHead className="font-semibold">Payment Method</TableHead>
+                                                <TableHead className="font-semibold">Paid Date</TableHead>
+                                                <TableHead className="font-semibold">Notes</TableHead>
+                                                <TableHead className="font-semibold text-center">Details</TableHead>
+                                            </TableRow>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {groupedSalaryRecords.map((group) => {
+                                                const isExpanded = Boolean(expandedSalaryMonths[group.key]);
+                                                const paymentCount = group.records.length;
+                                                const formatPkr = (val: number) =>
+                                                    new Intl.NumberFormat('en-PK', {
+                                                        style: 'currency',
+                                                        currency: 'PKR',
+                                                        minimumFractionDigits: 0,
+                                                        maximumFractionDigits: 0,
+                                                    }).format(val);
+                                                return (
+                                                    <Fragment key={group.key}>
+                                                        <TableRow
+                                                            onClick={() => toggleSalaryMonth(group.key)}
+                                                            className={`cursor-pointer transition-colors ${isExpanded ? 'bg-emerald-50/40 hover:bg-emerald-50/60' : 'hover:bg-gray-50/80'}`}
+                                                        >
+                                                            <TableCell>
+                                                                <div className="flex items-center gap-2.5 flex-wrap">
+                                                                    <span className="inline-flex items-center justify-center w-5 h-5 rounded text-gray-500">
+                                                                        {isExpanded ? (
+                                                                            <ChevronDownIcon className="w-4 h-4" />
+                                                                        ) : (
+                                                                            <ChevronRightIcon className="w-4 h-4" />
+                                                                        )}
+                                                                    </span>
+                                                                    <span className="font-semibold text-gray-900">{group.monthLabel}</span>
+                                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-700">
+                                                                        {paymentCount} {paymentCount === 1 ? 'payment' : 'payments'}
+                                                                    </span>
+                                                                </div>
+                                                            </TableCell>
+                                                            <TableCell className="text-right font-bold text-emerald-700">
+                                                                {formatPkr(group.totalAmount)}
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <Badge variant="outline">{group.methodDisplay}</Badge>
+                                                            </TableCell>
+                                                            <TableCell className="text-gray-600" suppressHydrationWarning>
+                                                                {new Date(group.latestPaidDate).toLocaleDateString('en-PK', { year: 'numeric', month: 'short', day: 'numeric' })}
+                                                            </TableCell>
+                                                            <TableCell className="text-gray-400 text-xs">
+                                                                {isExpanded ? 'Showing breakdown' : 'Click to view'}
+                                                            </TableCell>
+                                                            <TableCell className="text-center">
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="ghost"
+                                                                    size="sm"
+                                                                    aria-expanded={isExpanded}
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        toggleSalaryMonth(group.key);
+                                                                    }}
+                                                                    className="text-xs text-gray-600 hover:text-gray-900 h-7 px-2.5"
+                                                                >
+                                                                    {isExpanded ? 'Hide' : 'View'}
+                                                                </Button>
+                                                            </TableCell>
+                                                        </TableRow>
+                                                        {isExpanded &&
+                                                            group.records.map((record, idx) => (
+                                                                <TableRow
+                                                                    key={record.id}
+                                                                    className="bg-slate-50/75 hover:bg-slate-100/70 transition-colors"
+                                                                >
+                                                                    <TableCell className="pl-11">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                                                            <span className="text-xs font-medium text-gray-600">
+                                                                                Payment #{paymentCount - idx}
+                                                                            </span>
+                                                                        </div>
+                                                                    </TableCell>
+                                                                    <TableCell className="text-right font-semibold text-emerald-700">
+                                                                        {formatPkr(record.amount)}
+                                                                    </TableCell>
+                                                                    <TableCell>
+                                                                        <Badge variant="outline">{formatPaymentMethodLabel(record.paymentMethod)}</Badge>
+                                                                    </TableCell>
+                                                                    <TableCell className="text-gray-600 text-sm" suppressHydrationWarning>
+                                                                        {new Date(record.paidDate).toLocaleDateString('en-PK', { year: 'numeric', month: 'short', day: 'numeric' })}
+                                                                    </TableCell>
+                                                                    <TableCell className="text-gray-500 text-sm">{record.notes || '—'}</TableCell>
+                                                                    <TableCell />
+                                                                </TableRow>
+                                                            ))}
+                                                    </Fragment>
+                                                );
+                                            })}
+                                        </TableBody>
+                                    </Table>
+                                </div>
+                            )}
+                        </CardContent>
+                    </Card>
+                )}
         </div >
     );
 }

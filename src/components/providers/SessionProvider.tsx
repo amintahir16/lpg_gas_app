@@ -25,8 +25,8 @@ export default function SessionProvider({
 
   return (
     <NextAuthSessionProvider
-      refetchInterval={15 * 60} // Refetch session every 15 minutes
-      refetchOnWindowFocus={false}
+      refetchInterval={60} // Revalidate session periodically to detect role/status changes
+      refetchOnWindowFocus={true}
       refetchWhenOffline={false}
     >
       {children}

@@ -26,7 +26,7 @@ import {
     DialogFooter
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { Select } from '@/components/ui/select';
+import { CustomSelect } from '@/components/ui/select-custom';
 import RegionMultiSelect from '@/components/RegionMultiSelect';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -333,17 +333,17 @@ export default function TeamManagementPage() {
                             </div>
 
                             <div className="space-y-1.5">
-                                <Label htmlFor="role" className="text-xs font-medium text-gray-700">Role</Label>
-                                <Select
-                                    id="role"
+                                <Label className="text-xs font-medium text-gray-700">Role</Label>
+                                <CustomSelect
                                     name="role"
                                     value={formData.role}
-                                    onChange={(e) => setFormData(prev => ({ ...prev, role: e.target.value as 'ADMIN' | 'DELIVERY_GUY' }))}
-                                    className="h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
-                                >
-                                    <option value="ADMIN">Admin (Full Operational Access)</option>
-                                    <option value="DELIVERY_GUY">Delivery Guy (Customers & Reports Only)</option>
-                                </Select>
+                                onChange={(val) => setFormData(prev => ({ ...prev, role: val as 'ADMIN' | 'DELIVERY_GUY' }))}
+                                options={[
+                                    { value: 'ADMIN', label: 'Admin (Full Operational Access)' },
+                                    { value: 'DELIVERY_GUY', label: 'Delivery Guy (Customers & Reports Only)' },
+                                ]}
+                                buttonClassName="h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
+                                />
                                 <p className="text-[11px] text-gray-500 leading-snug">
                                     {formData.role === 'DELIVERY_GUY'
                                         ? 'Delivery Guy is restricted exclusively to the Customers page and transaction report downloads.'

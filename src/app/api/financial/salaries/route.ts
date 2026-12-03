@@ -113,6 +113,7 @@ export async function GET(request: NextRequest) {
             employees,
             history: history.map((h) => ({
                 id: h.id,
+                userId: h.userId,
                 employeeName: h.user.name || `${h.user.firstName || ''} ${h.user.lastName || ''}`.trim(),
                 role: h.user.role,
                 amount: Number(h.amount),

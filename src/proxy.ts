@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
+import { prisma } from '@/lib/db';
+import { hasSessionClaimsDrift } from '@/lib/session-validation';
 
 const REGION_COOKIE_NAME = 'flamora_region_id';
 const REGION_HEADER_NAME = 'x-region-id';
@@ -102,6 +104,24 @@ function isRegionAgnostic(pathname: string): boolean {
     return REGION_AGNOSTIC_PREFIXES.some(p => pathname === p || pathname.startsWith(p + '/'));
 }
 
+function clearAuthCookies(request: NextRequest, response: NextResponse) {
+    for (const cookie of request.cookies.getAll()) {
+        if (
+            cookie.name.startsWith('next-auth.session-token') ||
+            cookie.name.startsWith('__Secure-next-auth.session-token')
+        ) {
+            response.cookies.set(cookie.name, '', {
+                path: '/',
+                maxAge: 0,
+                httpOnly: true,
+                sameSite: 'lax',
+                secure: cookie.name.startsWith('__Secure-'),
+            });
+        }
+    }
+    response.cookies.delete(REGION_COOKIE_NAME);
+}
+
 /**
  * Next.js 16 renamed the `middleware` file convention to `proxy` (see
  * https://nextjs.org/docs/messages/middleware-to-proxy). The file MUST be
@@ -143,6 +163,46 @@ export async function proxy(request: NextRequest) {
 
     const userRole = token.role as string;
 
+    if (token.sub) {
+        let sessionInvalidated = false;
+        try {
+            const dbUser = await prisma.user.findUnique({
+                where: { id: token.sub },
+                select: {
+                    role: true,
+                    isActive: true,
+                    password: true,
+                    regionId: true,
+                    userRegions: { select: { regionId: true } },
+                },
+            });
+            sessionInvalidated = hasSessionClaimsDrift({
+                dbUser,
+                tokenRole: userRole,
+                tokenRegionId: (token as { regionId?: string | null }).regionId,
+                tokenRegionIds: (token as { regionIds?: string[] }).regionIds,
+                tokenPwSig: (token as { pwSig?: string }).pwSig,
+            });
+        } catch (err) {
+            console.error('Proxy user session check failed:', err);
+        }
+
+        if (sessionInvalidated) {
+            const response = pathname.startsWith('/api/')
+                ? NextResponse.json(
+                    { error: 'Unauthorized', message: 'Session expired. Please sign in again.' },
+                    { status: 401 }
+                )
+                : (() => {
+                    const loginUrl = new URL('/login', request.url);
+                    loginUrl.searchParams.set('callbackUrl', pathname);
+                    return NextResponse.redirect(loginUrl);
+                })();
+            clearAuthCookies(request, response);
+            return response;
+        }
+    }
+
     const hasAccess = checkRouteAccess(pathname, userRole);
 
     if (!hasAccess) {
@@ -166,160 +226,160 @@ export async function proxy(request: NextRequest) {
         const primaryRegionFromToken = (token as { regionId?: string | null }).regionId || null;
         const accessibleRegionIds = ((token as { regionIds?: string[] }).regionIds || []).filter(Boolean);
 
-            if (userRole === 'ADMIN' || userRole === 'DELIVERY_GUY') {
-                const allowed = accessibleRegionIds.length > 0
-                    ? accessibleRegionIds
-                    : (primaryRegionFromToken ? [primaryRegionFromToken] : []);
+        if (userRole === 'ADMIN' || userRole === 'DELIVERY_GUY') {
+            const allowed = accessibleRegionIds.length > 0
+                ? accessibleRegionIds
+                : (primaryRegionFromToken ? [primaryRegionFromToken] : []);
 
-                if (regionId && !allowed.includes(regionId)) {
-                    regionId = primaryRegionFromToken || allowed[0] || null;
-                }
-
-                if (!regionId && allowed.length === 1) {
-                    regionId = allowed[0];
-                }
+            if (regionId && !allowed.includes(regionId)) {
+                regionId = primaryRegionFromToken || allowed[0] || null;
             }
 
-            const needsRegion = !regionId && !isRegionAgnostic(pathname);
-            if (needsRegion) {
-                if (pathname.startsWith('/api/')) {
-                    return NextResponse.json(
-                        {
-                            error: 'NoRegion',
-                            message: 'Please select a region before continuing.',
-                        },
-                        { status: 409 }
-                    );
-                }
-                const selectUrl = new URL('/select-region', request.url);
-                selectUrl.searchParams.set('callbackUrl', pathname);
-                return NextResponse.redirect(selectUrl);
+            if (!regionId && allowed.length === 1) {
+                regionId = allowed[0];
             }
         }
 
-        if (pathname.startsWith('/api/')) {
-            // Build a fresh header set from the inbound request, then OVERWRITE the
-            // user/region identity headers with values derived from the verified
-            // JWT. Crucially we strip any client-supplied `x-user-*` / `x-region-id`
-            // headers first so an attacker cannot smuggle them through.
-            const requestHeaders = new Headers(request.headers);
-            requestHeaders.delete('x-user-id');
-            requestHeaders.delete('x-user-role');
-            requestHeaders.delete('x-user-email');
-            requestHeaders.delete(REGION_HEADER_NAME);
-
-            requestHeaders.set('x-user-id', token.sub || '');
-            requestHeaders.set('x-user-role', userRole);
-            requestHeaders.set('x-user-email', token.email || '');
-            if (regionId) {
-                requestHeaders.set(REGION_HEADER_NAME, regionId);
+        const needsRegion = !regionId && !isRegionAgnostic(pathname);
+        if (needsRegion) {
+            if (pathname.startsWith('/api/')) {
+                return NextResponse.json(
+                    {
+                        error: 'NoRegion',
+                        message: 'Please select a region before continuing.',
+                    },
+                    { status: 409 }
+                );
             }
+            const selectUrl = new URL('/select-region', request.url);
+            selectUrl.searchParams.set('callbackUrl', pathname);
+            return NextResponse.redirect(selectUrl);
+        }
+    }
 
-            const response = NextResponse.next({
-                request: {
-                    headers: requestHeaders,
-                },
-            });
+    if (pathname.startsWith('/api/')) {
+        // Build a fresh header set from the inbound request, then OVERWRITE the
+        // user/region identity headers with values derived from the verified
+        // JWT. Crucially we strip any client-supplied `x-user-*` / `x-region-id`
+        // headers first so an attacker cannot smuggle them through.
+        const requestHeaders = new Headers(request.headers);
+        requestHeaders.delete('x-user-id');
+        requestHeaders.delete('x-user-role');
+        requestHeaders.delete('x-user-email');
+        requestHeaders.delete(REGION_HEADER_NAME);
+
+        requestHeaders.set('x-user-id', token.sub || '');
+        requestHeaders.set('x-user-role', userRole);
+        requestHeaders.set('x-user-email', token.email || '');
+        if (regionId) {
+            requestHeaders.set(REGION_HEADER_NAME, regionId);
+        }
+
+        const response = NextResponse.next({
+            request: {
+                headers: requestHeaders,
+            },
+        });
 
         if (isAdminish && (userRole === 'ADMIN' || userRole === 'DELIVERY_GUY') && regionId &&
-                    request.cookies.get(REGION_COOKIE_NAME)?.value !== regionId) {
-                    response.cookies.set(REGION_COOKIE_NAME, regionId, {
-                        httpOnly: true,
-                        sameSite: 'lax',
-                        path: '/',
-                        maxAge: 60 * 60 * 24 * 30, // 30 days
-                    });
-                }
-            return response;
+            request.cookies.get(REGION_COOKIE_NAME)?.value !== regionId) {
+            response.cookies.set(REGION_COOKIE_NAME, regionId, {
+                httpOnly: true,
+                sameSite: 'lax',
+                path: '/',
+                maxAge: 60 * 60 * 24 * 30, // 30 days
+            });
         }
-
-        const response = NextResponse.next();
-    if (isAdminish && (userRole === 'ADMIN' || userRole === 'DELIVERY_GUY') && regionId &&
-                request.cookies.get(REGION_COOKIE_NAME)?.value !== regionId) {
-                response.cookies.set(REGION_COOKIE_NAME, regionId, {
-                    httpOnly: true,
-                    sameSite: 'lax',
-                    path: '/',
-                    maxAge: 60 * 60 * 24 * 30,
-                });
-            }
         return response;
     }
 
-    // Exact match or a match on a path segment boundary ('/vendors' matches
-    // '/vendors' and '/vendors/credits', but never '/vendors-report').
-    function matchesPrefix(pathname: string, route: string): boolean {
-        return pathname === route || pathname.startsWith(route + '/');
+    const response = NextResponse.next();
+    if (isAdminish && (userRole === 'ADMIN' || userRole === 'DELIVERY_GUY') && regionId &&
+        request.cookies.get(REGION_COOKIE_NAME)?.value !== regionId) {
+        response.cookies.set(REGION_COOKIE_NAME, regionId, {
+            httpOnly: true,
+            sameSite: 'lax',
+            path: '/',
+            maxAge: 60 * 60 * 24 * 30,
+        });
+    }
+    return response;
+}
+
+// Exact match or a match on a path segment boundary ('/vendors' matches
+// '/vendors' and '/vendors/credits', but never '/vendors-report').
+function matchesPrefix(pathname: string, route: string): boolean {
+    return pathname === route || pathname.startsWith(route + '/');
+}
+
+function checkRouteAccess(pathname: string, userRole: string): boolean {
+    if (userRole === 'SUPER_ADMIN') return true;
+
+    if (routePermissions.notifications.some(route => pathname.startsWith(route))) {
+        return true;
     }
 
-    function checkRouteAccess(pathname: string, userRole: string): boolean {
-        if (userRole === 'SUPER_ADMIN') return true;
-
-        if (routePermissions.notifications.some(route => pathname.startsWith(route))) {
-            return true;
-        }
-
-        // SUPER_ADMIN-only areas (minus explicit ADMIN carve-outs) are denied for
-        // every other role before the broader `admin` prefix list is consulted.
-        if (
-            routePermissions.superAdminOnly.some(route => matchesPrefix(pathname, route)) &&
-            !routePermissions.superAdminOnlyExceptions.some(route => matchesPrefix(pathname, route))
-        ) {
-            return false;
-        }
-
-        if (pathname.startsWith('/select-region') || pathname.startsWith('/api/select-region')) {
-            return userRole === 'ADMIN' || userRole === 'SUPER_ADMIN' || userRole === 'DELIVERY_GUY';
-        }
-
-        if (userRole === 'DELIVERY_GUY') {
-            if (pathname.startsWith('/customers')) return true;
-            if (pathname.startsWith('/api/customers')) return true;
-            if (pathname.startsWith('/api/regions')) return true;
-            return false;
-        }
-
-        if (routePermissions.admin.some(route => pathname.startsWith(route))) {
-            return roleHierarchy[userRole as keyof typeof roleHierarchy]?.includes('ADMIN') || false;
-        }
-
-        if (routePermissions.user.some(route => pathname.startsWith(route))) {
-            return roleHierarchy[userRole as keyof typeof roleHierarchy]?.includes('USER') || false;
-        }
-
-        if (routePermissions.vendor.some(route => pathname.startsWith(route))) {
-            return userRole === 'VENDOR';
-        }
-
+    // SUPER_ADMIN-only areas (minus explicit ADMIN carve-outs) are denied for
+    // every other role before the broader `admin` prefix list is consulted.
+    if (
+        routePermissions.superAdminOnly.some(route => matchesPrefix(pathname, route)) &&
+        !routePermissions.superAdminOnlyExceptions.some(route => matchesPrefix(pathname, route))
+    ) {
         return false;
     }
 
-    function getRedirectUrl(userRole: string): string {
-        switch (userRole) {
-            case 'ADMIN':
-                return '/admin';
-            case 'SUPER_ADMIN':
-                return '/dashboard';
-            case 'DELIVERY_GUY':
-                return '/customers';
-            case 'USER':
-                return '/customer/dashboard';
-            case 'VENDOR':
-                return '/vendor/dashboard';
-            default:
-                return '/login';
-        }
+    if (pathname.startsWith('/select-region') || pathname.startsWith('/api/select-region')) {
+        return userRole === 'ADMIN' || userRole === 'SUPER_ADMIN' || userRole === 'DELIVERY_GUY';
     }
 
-    export const config = {
-        matcher: [
-            /*
-             * Match all request paths except for the ones starting with:
-             * - _next/static (static files)
-             * - _next/image (image optimization files)
-             * - favicon.ico (favicon file)
-             * - public folder
-             */
-            '/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|logo.png|logo.webp|public/|images/).*)',
-        ],
-    };
+    if (userRole === 'DELIVERY_GUY') {
+        if (pathname.startsWith('/customers')) return true;
+        if (pathname.startsWith('/api/customers')) return true;
+        if (pathname.startsWith('/api/regions')) return true;
+        return false;
+    }
+
+    if (routePermissions.admin.some(route => pathname.startsWith(route))) {
+        return roleHierarchy[userRole as keyof typeof roleHierarchy]?.includes('ADMIN') || false;
+    }
+
+    if (routePermissions.user.some(route => pathname.startsWith(route))) {
+        return roleHierarchy[userRole as keyof typeof roleHierarchy]?.includes('USER') || false;
+    }
+
+    if (routePermissions.vendor.some(route => pathname.startsWith(route))) {
+        return userRole === 'VENDOR';
+    }
+
+    return false;
+}
+
+function getRedirectUrl(userRole: string): string {
+    switch (userRole) {
+        case 'ADMIN':
+            return '/admin';
+        case 'SUPER_ADMIN':
+            return '/dashboard';
+        case 'DELIVERY_GUY':
+            return '/customers';
+        case 'USER':
+            return '/customer/dashboard';
+        case 'VENDOR':
+            return '/vendor/dashboard';
+        default:
+            return '/login';
+    }
+}
+
+export const config = {
+    matcher: [
+        /*
+         * Match all request paths except for the ones starting with:
+         * - _next/static (static files)
+         * - _next/image (image optimization files)
+         * - favicon.ico (favicon file)
+         * - public folder
+         */
+        '/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml|logo.png|logo.webp|public/|images/).*)',
+    ],
+};

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getActiveRegionId } from '@/lib/region';
+import { resolveFinancialPeriod } from '@/lib/financial-period';
 
 export async function GET(
     request: NextRequest,
@@ -17,26 +18,42 @@ export async function GET(
 
         const { id } = await params;
         const activeRegionId = getActiveRegionId(request);
-        const loadAll = new URL(request.url).searchParams.get('all') === 'true';
+        const { searchParams } = new URL(request.url);
+        const loadAll = searchParams.get('all') === 'true';
+        const periodParam = searchParams.get('period');
+
+        const dateRangeWhere =
+            periodParam === 'day' || periodParam === 'month' || periodParam === 'year'
+                ? (() => {
+                    const resolved = resolveFinancialPeriod({
+                        period: periodParam,
+                        date: searchParams.get('date'),
+                        month: searchParams.get('month'),
+                        year: searchParams.get('year'),
+                    });
+                    return { createdAt: { gte: resolved.startDate, lte: resolved.endDate } };
+                })()
+                : {};
 
         const activityLogs = await prisma.activityLog.findMany({
             where: {
                 userId: id,
                 ...(activeRegionId ? { regionId: activeRegionId } : {}),
+                ...dateRangeWhere,
             },
             orderBy: { createdAt: 'desc' },
-                ...(loadAll ? {} : { take: 50 }),
-                select: {
-                    id: true,
-                    action: true,
-                    details: true,
-                    link: true,
-                    createdAt: true,
-                    region: {
-                        select: { id: true, name: true, code: true },
-                    },
+            ...(loadAll ? {} : { take: 50 }),
+            select: {
+                id: true,
+                action: true,
+                details: true,
+                link: true,
+                createdAt: true,
+                region: {
+                    select: { id: true, name: true, code: true },
                 },
-            });
+            },
+        });
 
         return NextResponse.json(activityLogs);
 

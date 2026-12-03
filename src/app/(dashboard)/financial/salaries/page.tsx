@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useMemo } from 'react';
+import { Fragment, useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -9,7 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
     ArrowLeftIcon, UserGroupIcon, CheckCircleIcon,
-    XCircleIcon, BanknotesIcon, TrashIcon, PencilIcon
+    XCircleIcon, BanknotesIcon, TrashIcon, PencilIcon,
+    ChevronRightIcon, ChevronDownIcon
 } from '@heroicons/react/24/outline';
 import { CustomSelect } from '@/components/ui/select-custom';
 import { useConfirmDialog } from '@/hooks/useConfirmDialog';
@@ -25,8 +26,8 @@ import {
 } from '@/lib/financial-period';
 import { FinancialPeriodFilter } from '@/components/FinancialPeriodFilter';
 import {
-  PAYMENT_METHOD_OPTIONS,
-  formatPaymentMethodLabel,
+    PAYMENT_METHOD_OPTIONS,
+    formatPaymentMethodLabel,
 } from '@/lib/payment-methods';
 import { usePaymentWallets } from '@/hooks/usePaymentWallets';
 
@@ -43,6 +44,7 @@ interface Employee {
 }
 interface SalaryHistory {
     id: string;
+    userId?: string;
     employeeName: string;
     role: string;
     amount: number;
@@ -86,6 +88,7 @@ export default function SalariesPage() {
     const [editingSalary, setEditingSalary] = useState<EditingSalary | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
+    const [expandedEmployees, setExpandedEmployees] = useState<Record<string, boolean>>({});
 
     const resolved = useMemo(
         () => resolveFinancialPeriod({ period, date, month, year }),
@@ -311,6 +314,67 @@ export default function SalariesPage() {
     };
     const displayLabel = periodLabel || resolvedLabel;
 
+    const groupedHistory = useMemo(() => {
+        const groups = new Map<string, {
+            key: string;
+            employeeName: string;
+            role: string;
+            records: SalaryHistory[];
+            totalAmount: number;
+            latestPaidDate: string;
+            monthLabels: string[];
+            methods: string[];
+        }>();
+
+        for (const record of history) {
+            const key = record.userId || `${record.employeeName}::${record.role}`;
+            const existing = groups.get(key);
+            if (!existing) {
+                groups.set(key, {
+                    key,
+                    employeeName: record.employeeName,
+                    role: record.role,
+                    records: [record],
+                    totalAmount: Number(record.amount) || 0,
+                    latestPaidDate: record.paidDate,
+                    monthLabels: [record.monthLabel],
+                    methods: [record.paymentMethod],
+                });
+                continue;
+            }
+            existing.records.push(record);
+            existing.totalAmount += Number(record.amount) || 0;
+            if (new Date(record.paidDate) > new Date(existing.latestPaidDate)) {
+                existing.latestPaidDate = record.paidDate;
+            }
+            if (!existing.monthLabels.includes(record.monthLabel)) {
+                existing.monthLabels.push(record.monthLabel);
+            }
+            if (!existing.methods.includes(record.paymentMethod)) {
+                existing.methods.push(record.paymentMethod);
+            }
+        }
+
+        return Array.from(groups.values()).map((group) => ({
+            ...group,
+            records: [...group.records].sort(
+                (a, b) => new Date(b.paidDate).getTime() - new Date(a.paidDate).getTime()
+            ),
+            monthsDisplay:
+                group.monthLabels.length === 1
+                    ? group.monthLabels[0]
+                    : `${group.monthLabels.length} months`,
+            methodDisplay:
+                group.methods.length === 1
+                    ? formatWalletLabel(group.methods[0])
+                    : `${group.methods.length} methods`,
+        }));
+    }, [history, formatWalletLabel]);
+
+    const toggleEmployeeGroup = (key: string) => {
+        setExpandedEmployees((prev) => ({ ...prev, [key]: !prev[key] }));
+    };
+
     return (
         <div className="space-y-6 max-w-[1200px] mx-auto">
             {/* Header */}
@@ -456,7 +520,7 @@ export default function SalariesPage() {
             <Card className="border-0 shadow-sm bg-white/80 backdrop-blur-sm">
                 <CardHeader>
                     <CardTitle className="text-lg">Salary Payment History</CardTitle>
-                    <CardDescription>Each payment is listed separately for {displayLabel}. The status table above shows the added total.</CardDescription>
+                    <CardDescription>Payments are grouped by employee for {displayLabel}. Click a row to expand individual payments.</CardDescription>
                 </CardHeader>
                 <CardContent>
                     {history.length === 0 ? (
@@ -476,53 +540,132 @@ export default function SalariesPage() {
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {history.map((record) => (
-                                        <TableRow key={record.id}>
-                                            <TableCell>
-                                                <div>
-                                                    <p className="font-medium text-gray-900">{record.employeeName}</p>
-                                                    <p className="text-xs text-gray-500">{record.role.replace('_', ' ')}</p>
-                                                </div>
-                                            </TableCell>
-                                            <TableCell className="font-medium">{record.monthLabel}</TableCell>
-                                            <TableCell className="text-right font-bold text-emerald-700">{formatCurrency(record.amount)}</TableCell>
-                                            <TableCell>
-                                                <Badge variant="outline">{formatWalletLabel(record.paymentMethod)}</Badge>
-                                            </TableCell>
-                                            <TableCell className="text-gray-600" suppressHydrationWarning>{formatDate(record.paidDate)}</TableCell>
-                                            <TableCell className="text-gray-500 text-sm">{record.notes || '—'}</TableCell>
-                                            <TableCell className="text-center">
-                                                <div className="flex items-center justify-center gap-1">
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        onClick={() => openEditSalary({
-                                                            id: record.id,
-                                                            employeeName: record.employeeName,
-                                                            amount: record.amount,
-                                                            paidDate: record.paidDate,
-                                                            paymentMethod: record.paymentMethod,
-                                                            notes: record.notes,
-                                                            monthLabel: record.monthLabel,
-                                                        })}
-                                                        className="text-blue-600 hover:text-blue-800"
-                                                        title="Edit salary record"
-                                                    >
-                                                        <PencilIcon className="w-4 h-4" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        onClick={() => handleDeleteSalary(record.id)}
-                                                        className="text-red-600 hover:text-red-800"
-                                                        title="Delete salary record"
-                                                    >
-                                                        <TrashIcon className="w-4 h-4" />
-                                                    </Button>
-                                                </div>
-                                            </TableCell>
-                                        </TableRow>
-                                    ))}
+                                    {groupedHistory.map((group) => {
+                                        const isExpanded = Boolean(expandedEmployees[group.key]);
+                                        const paymentCount = group.records.length;
+                                        return (
+                                            <Fragment key={group.key}>
+                                                <TableRow
+                                                    onClick={() => toggleEmployeeGroup(group.key)}
+                                                    className={`cursor-pointer transition-colors ${isExpanded ? 'bg-emerald-50/40 hover:bg-emerald-50/60' : 'hover:bg-gray-50/80'}`}
+                                                >
+                                                    <TableCell>
+                                                        <div className="flex items-center gap-2.5">
+                                                            <span className="inline-flex items-center justify-center w-5 h-5 rounded text-gray-500">
+                                                                {isExpanded ? (
+                                                                    <ChevronDownIcon className="w-4 h-4" />
+                                                                ) : (
+                                                                    <ChevronRightIcon className="w-4 h-4" />
+                                                                )}
+                                                            </span>
+                                                            <div>
+                                                                <p className="font-semibold text-gray-900">{group.employeeName}</p>
+                                                                <p className="text-xs text-gray-500">{group.role.replace('_', ' ')}</p>
+                                                            </div>
+                                                        </div>
+                                                    </TableCell>
+                                                    <TableCell>
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="font-medium text-gray-900">{group.monthsDisplay}</span>
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-gray-100 text-gray-700">
+                                                                {paymentCount} {paymentCount === 1 ? 'payment' : 'payments'}
+                                                            </span>
+                                                        </div>
+                                                    </TableCell>
+                                                    <TableCell className="text-right font-bold text-emerald-700">
+                                                        {formatCurrency(group.totalAmount)}
+                                                    </TableCell>
+                                                    <TableCell>
+                                                        <Badge variant="outline">{group.methodDisplay}</Badge>
+                                                    </TableCell>
+                                                    <TableCell className="text-gray-600" suppressHydrationWarning>
+                                                        {formatDate(group.latestPaidDate)}
+                                                    </TableCell>
+                                                    <TableCell className="text-gray-400 text-xs">
+                                                        {isExpanded ? 'Showing breakdown' : 'Click to view'}
+                                                    </TableCell>
+                                                    <TableCell className="text-center">
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            aria-expanded={isExpanded}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                toggleEmployeeGroup(group.key);
+                                                            }}
+                                                            className="text-xs text-gray-600 hover:text-gray-900 h-7 px-2.5"
+                                                        >
+                                                            {isExpanded ? 'Hide' : 'View'}
+                                                        </Button>
+                                                    </TableCell>
+                                                </TableRow>
+                                                {isExpanded &&
+                                                    group.records.map((record, idx) => (
+                                                        <TableRow
+                                                            key={record.id}
+                                                            className="bg-slate-50/75 hover:bg-slate-100/70 transition-colors"
+                                                        >
+                                                            <TableCell className="pl-11">
+                                                                <div className="flex items-center gap-2">
+                                                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                                                    <span className="text-xs font-medium text-gray-600">
+                                                                        Payment #{paymentCount - idx}
+                                                                    </span>
+                                                                </div>
+                                                            </TableCell>
+                                                            <TableCell className="text-sm text-gray-700">{record.monthLabel}</TableCell>
+                                                            <TableCell className="text-right font-semibold text-emerald-700">
+                                                                {formatCurrency(record.amount)}
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <Badge variant="outline">{formatWalletLabel(record.paymentMethod)}</Badge>
+                                                            </TableCell>
+                                                            <TableCell className="text-gray-600 text-sm" suppressHydrationWarning>
+                                                                {formatDate(record.paidDate)}
+                                                            </TableCell>
+                                                            <TableCell className="text-gray-500 text-sm">{record.notes || '—'}</TableCell>
+                                                            <TableCell className="text-center">
+                                                                <div className="flex items-center justify-center gap-1">
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            openEditSalary({
+                                                                                id: record.id,
+                                                                                employeeName: record.employeeName,
+                                                                                amount: record.amount,
+                                                                                paidDate: record.paidDate,
+                                                                                paymentMethod: record.paymentMethod,
+                                                                                notes: record.notes,
+                                                                                monthLabel: record.monthLabel,
+                                                                            });
+                                                                        }}
+                                                                        className="text-blue-600 hover:text-blue-800"
+                                                                        title="Edit salary record"
+                                                                    >
+                                                                        <PencilIcon className="w-4 h-4" />
+                                                                    </Button>
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            handleDeleteSalary(record.id);
+                                                                        }}
+                                                                        className="text-red-600 hover:text-red-800"
+                                                                        title="Delete salary record"
+                                                                    >
+                                                                        <TrashIcon className="w-4 h-4" />
+                                                                    </Button>
+                                                                </div>
+                                                            </TableCell>
+                                                        </TableRow>
+                                                    ))}
+                                            </Fragment>
+                                        );
+                                    })}
                                 </TableBody>
                             </Table>
                         </div>
@@ -592,7 +735,7 @@ export default function SalariesPage() {
                                 <label className="text-[9px] font-bold text-gray-400 uppercase tracking-widest block">Salary Amount (PKR)</label>
                                 <Input name="amount" type="number" placeholder="Enter amount" step="1" required className="h-9 font-bold text-emerald-700" />
                             </div>
-                            
+
                             <div className="space-y-1">
                                 <label className="text-[9px] font-bold text-gray-400 uppercase tracking-widest block">Payment Method (Wallet / Bank)</label>
                                 <CustomSelect
@@ -601,7 +744,7 @@ export default function SalariesPage() {
                                     options={paymentMethodOptions}
                                 />
                             </div>
-                            
+
                             <div className="space-y-1">
                                 <label className="text-[9px] font-bold text-gray-400 uppercase tracking-widest block">Notes (Optional)</label>
                                 <Input name="notes" type="text" placeholder="Any notes about this payment" className="h-9" />
