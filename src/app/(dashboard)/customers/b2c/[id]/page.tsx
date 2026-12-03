@@ -803,8 +803,7 @@ export default function B2CCustomerDetailPage() {
             <table className="w-full">
               <thead className="bg-gray-50">
                 <tr>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Date</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Time</th>
+                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Date / Time</th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Bill No</th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Transaction Type</th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Details</th>
@@ -830,8 +829,10 @@ export default function B2CCustomerDetailPage() {
 
                   return (
                     <tr key={tx.id} className={tx.voided ? 'opacity-50' : ''}>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{formatDate(tx.date)}</td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">{formatTime(tx.time)}</td>
+                      <td className="px-6 py-4 whitespace-nowrap" suppressHydrationWarning>
+                        <div className="text-sm font-medium text-gray-900">{formatDate(tx.date)}</div>
+                        <div className="text-xs text-gray-500 mt-0.5">{formatTime(tx.time)}</div>
+                      </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-900">{tx.billSno}</td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="flex gap-1 flex-wrap">

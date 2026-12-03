@@ -3795,10 +3795,7 @@ export default function B2BCustomerDetailPage() {
               <thead className="bg-gray-50">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Date
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Time
+                    Date / Time
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                     Bill S.No
@@ -3826,11 +3823,9 @@ export default function B2BCustomerDetailPage() {
               <tbody className="bg-white divide-y divide-gray-200">
                 {transactions.map((transaction) => (
                   <tr key={transaction.id} className={transaction.voided ? 'opacity-50' : ''}>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900" suppressHydrationWarning>
-                      {formatDate(transaction.date)}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700" suppressHydrationWarning>
-                      {formatTime(transaction.time)}
+                    <td className="px-6 py-4 whitespace-nowrap" suppressHydrationWarning>
+                      <div className="text-sm font-medium text-gray-900">{formatDate(transaction.date)}</div>
+                      <div className="text-xs text-gray-500 mt-0.5">{formatTime(transaction.time)}</div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-900">
                       {transaction.billSno}
