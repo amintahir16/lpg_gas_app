@@ -804,7 +804,7 @@ export default function B2CCustomerDetailPage() {
               <thead className="bg-gray-50">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Date / Time</th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Bill No</th>
+                  <th className="px-6 py-3 text-center text-xs font-semibold text-gray-600 uppercase tracking-wider">Bill No / Ref</th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Transaction Type</th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Details</th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Amount</th>
@@ -833,112 +833,125 @@ export default function B2CCustomerDetailPage() {
                         <div className="text-sm font-medium text-gray-900">{formatDate(tx.date)}</div>
                         <div className="text-xs text-gray-500 mt-0.5">{formatTime(tx.time)}</div>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-900">{tx.billSno}</td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex gap-1 flex-wrap">
-                          {tx.voided ? (
-                            <Badge variant="destructive">VOIDED</Badge>
-                          ) : (
-                            parts.map((type, idx) => {
-                              let variant = 'default';
-                              if (type === 'Sale') variant = 'success';
-                              else if (type === 'Deposit') variant = 'info';
-                              else if (type === 'Return') variant = 'warning';
-
-                              return (
-                                <Badge key={idx} variant={variant as any}>
-                                  {type}
-                                </Badge>
-                              );
-                            })
-                          )}
-                          {!tx.voided && parts.length === 0 && (
-                            <Badge variant="secondary">Transaction</Badge>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 text-sm text-gray-700">
-                        <div className="max-w-xs space-y-1">
-                          {/* Sold Section (Gas + Accessories) */}
-                          {(tx.gasItems.length > 0 || tx.accessoryItems.length > 0) && (
-                            <div>
-                              <span className="text-xs font-semibold text-green-700 bg-green-50 px-1 rounded mr-1">Sold:</span>
-                              <span className="text-xs text-gray-700">
-                                {[
-                                  ...tx.gasItems.map(item => `${getCylinderTypeDisplay(item.cylinderType, item.cylinderVariantKey)} x${item.quantity}`),
-                                  ...tx.accessoryItems.map(item => `${item.productName} x${item.quantity}`)
-                                ].join(', ')}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Returned Section (Security Returns) */}
-                          {tx.securityItems.some(s => s.isReturn) && (
-                            <div>
-                              <span className="text-xs font-semibold text-orange-700 bg-orange-50 px-1 rounded mr-1">Returned:</span>
-                              <span className="text-xs text-gray-700">
-                                {tx.securityItems
-                                  .filter(s => s.isReturn)
-                                  .map(item => `${getCylinderTypeDisplay(item.cylinderType, item.cylinderVariantKey)} x${item.quantity}`)
-                                  .join(', ')}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Deposit Section (Security Taken) */}
-                          {tx.securityItems.some(s => !s.isReturn) && (
-                            <div>
-                              <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-1 rounded mr-1">Deposit:</span>
-                              <span className="text-xs text-gray-700">
-                                {tx.securityItems
-                                  .filter(s => !s.isReturn)
-                                  .map(item => `${getCylinderTypeDisplay(item.cylinderType, item.cylinderVariantKey)} x${item.quantity}`)
-                                  .join(', ')}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Delivery Charges */}
-                          {tx.deliveryCharges > 0 && (
-                            <div className="text-xs text-gray-500 italic mt-1">
-                              Delivery: {formatCurrency(tx.deliveryCharges)}
-                            </div>
-                          )}
-                          {Number(tx.discountAmount) > 0 && (
-                            <div className="text-xs font-medium text-emerald-700 mt-1">
-                              Discount {formatCurrency(Number(tx.discountAmount))}
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">
-                        {hasReturn && !hasGasSale && !hasAccessorySale && !hasDeposit ? (
-                          <span className="text-orange-600 font-bold">
-                            -{formatCurrency(tx.finalAmount)}
-                          </span>
-                        ) : (
-                          formatCurrency(tx.finalAmount)
-                        )}
-                        <div className="text-xs font-normal text-green-600 mt-1">{tx.paymentMethod}</div>
-                      </td>
-                      {session?.user?.role === 'SUPER_ADMIN' && (
-                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-green-600">
-                          {/* Show profit for this transaction if available */}
-                          {tx.actualProfit > 0 ? formatCurrency(tx.actualProfit) : '-'}
+                        <td className="px-6 py-4 whitespace-nowrap text-center">
+                          <div className="text-sm font-mono text-gray-500">{tx.billSno}</div>
+                          {(() => {
+                            const displayRef = (tx.notes || tx.paymentReference || '').trim();
+                            return displayRef ? (
+                              <div
+                                className="text-xs font-medium text-gray-900 mt-0.5 max-w-[140px] mx-auto truncate"
+                                title={displayRef}
+                              >
+                                {displayRef}
+                              </div>
+                            ) : null;
+                          })()}
                         </td>
-                      )}
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setSelectedTransaction(tx);
-                            setShowTransactionDetail(true);
-                          }}
-                        >
-                          <EyeIcon className="w-4 h-4" />
-                        </Button>
-                      </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="flex gap-1 flex-wrap">
+                            {tx.voided ? (
+                              <Badge variant="destructive">VOIDED</Badge>
+                            ) : (
+                              parts.map((type, idx) => {
+                                let variant = 'default';
+                                if (type === 'Sale') variant = 'success';
+                                else if (type === 'Deposit') variant = 'info';
+                                else if (type === 'Return') variant = 'warning';
+
+                                return (
+                                  <Badge key={idx} variant={variant as any}>
+                                    {type}
+                                  </Badge>
+                                );
+                              })
+                            )}
+                            {!tx.voided && parts.length === 0 && (
+                              <Badge variant="secondary">Transaction</Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 text-sm text-gray-700">
+                          <div className="max-w-xs space-y-1">
+                            {/* Sold Section (Gas + Accessories) */}
+                            {(tx.gasItems.length > 0 || tx.accessoryItems.length > 0) && (
+                              <div>
+                                <span className="text-xs font-semibold text-green-700 bg-green-50 px-1 rounded mr-1">Sold:</span>
+                                <span className="text-xs text-gray-700">
+                                  {[
+                                    ...tx.gasItems.map(item => `${getCylinderTypeDisplay(item.cylinderType, item.cylinderVariantKey)} x${item.quantity}`),
+                                    ...tx.accessoryItems.map(item => `${item.productName} x${item.quantity}`)
+                                  ].join(', ')}
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Returned Section (Security Returns) */}
+                            {tx.securityItems.some(s => s.isReturn) && (
+                              <div>
+                                <span className="text-xs font-semibold text-orange-700 bg-orange-50 px-1 rounded mr-1">Returned:</span>
+                                <span className="text-xs text-gray-700">
+                                  {tx.securityItems
+                                    .filter(s => s.isReturn)
+                                    .map(item => `${getCylinderTypeDisplay(item.cylinderType, item.cylinderVariantKey)} x${item.quantity}`)
+                                    .join(', ')}
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Deposit Section (Security Taken) */}
+                            {tx.securityItems.some(s => !s.isReturn) && (
+                              <div>
+                                <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-1 rounded mr-1">Deposit:</span>
+                                <span className="text-xs text-gray-700">
+                                  {tx.securityItems
+                                    .filter(s => !s.isReturn)
+                                    .map(item => `${getCylinderTypeDisplay(item.cylinderType, item.cylinderVariantKey)} x${item.quantity}`)
+                                    .join(', ')}
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Delivery Charges */}
+                            {tx.deliveryCharges > 0 && (
+                              <div className="text-xs text-gray-500 italic mt-1">
+                                Delivery: {formatCurrency(tx.deliveryCharges)}
+                              </div>
+                            )}
+                            {Number(tx.discountAmount) > 0 && (
+                              <div className="text-xs font-medium text-emerald-700 mt-1">
+                                Discount {formatCurrency(Number(tx.discountAmount))}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm font-bold text-gray-900">
+                          {hasReturn && !hasGasSale && !hasAccessorySale && !hasDeposit ? (
+                            <span className="text-orange-600 font-bold">
+                              -{formatCurrency(tx.finalAmount)}
+                            </span>
+                          ) : (
+                            formatCurrency(tx.finalAmount)
+                          )}
+                          <div className="text-xs font-normal text-green-600 mt-1">{tx.paymentMethod}</div>
+                        </td>
+                        {session?.user?.role === 'SUPER_ADMIN' && (
+                          <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-green-600">
+                            {/* Show profit for this transaction if available */}
+                            {tx.actualProfit > 0 ? formatCurrency(tx.actualProfit) : '-'}
+                          </td>
+                        )}
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setSelectedTransaction(tx);
+                              setShowTransactionDetail(true);
+                            }}
+                          >
+                            <EyeIcon className="w-4 h-4" />
+                          </Button>
+                        </td>
                     </tr>
                   );
                 })}
@@ -1038,48 +1051,48 @@ export default function B2CCustomerDetailPage() {
                     userRole === 'SUPER_ADMIN'
                       ? ''
                       : formatTransactionUndoWindowRemaining(
-                          transactionUndoWindowRemainingMs(createdAt, now)
-                        );
+                        transactionUndoWindowRemainingMs(createdAt, now)
+                      );
                   return (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={undoingTransaction}
-                  title={countdown || undefined}
-                  className="hover:bg-red-50 hover:text-red-600 hover:border-red-200"
-                  onClick={async () => {
-                    if (!(await confirm({
-                      title: 'Void transaction',
-                      description: 'Are you sure you want to VOID this transaction? This will reverse all stock and accounting entries.',
-                      confirmLabel: 'OK',
-                      cancelLabel: 'Cancel',
-                      variant: 'destructive',
-                    }))) return;
-                    // prompt() returns null when Cancel is pressed — abort void.
-                    const reasonInput = window.prompt('Reason for voiding (optional):');
-                    if (reasonInput === null) return;
-                    const reason = reasonInput.trim() || undefined;
-                    try {
-                      setUndoingTransaction(true);
-                      const res = await fetch(`/api/customers/b2c/transactions/${selectedTransaction.id}/undo`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ reason })
-                      });
-                      if (res.ok) {
-                        alert('Transaction voided successfully');
-                        setShowTransactionDetail(false);
-                        fetchCustomerLedger();
-                      } else {
-                        const err = await res.json();
-                        alert('Failed: ' + err.error);
-                      }
-                    } catch (e) { alert('Error voiding transaction'); }
-                    finally { setUndoingTransaction(false); }
-                  }}
-                >
-                  <ArrowPathIcon className="w-4 h-4 mr-1" /> {undoingTransaction ? 'Voiding...' : 'Inverse/Void'}
-                </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={undoingTransaction}
+                      title={countdown || undefined}
+                      className="hover:bg-red-50 hover:text-red-600 hover:border-red-200"
+                      onClick={async () => {
+                        if (!(await confirm({
+                          title: 'Void transaction',
+                          description: 'Are you sure you want to VOID this transaction? This will reverse all stock and accounting entries.',
+                          confirmLabel: 'OK',
+                          cancelLabel: 'Cancel',
+                          variant: 'destructive',
+                        }))) return;
+                        // prompt() returns null when Cancel is pressed — abort void.
+                        const reasonInput = window.prompt('Reason for voiding (optional):');
+                        if (reasonInput === null) return;
+                        const reason = reasonInput.trim() || undefined;
+                        try {
+                          setUndoingTransaction(true);
+                          const res = await fetch(`/api/customers/b2c/transactions/${selectedTransaction.id}/undo`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ reason })
+                          });
+                          if (res.ok) {
+                            alert('Transaction voided successfully');
+                            setShowTransactionDetail(false);
+                            fetchCustomerLedger();
+                          } else {
+                            const err = await res.json();
+                            alert('Failed: ' + err.error);
+                          }
+                        } catch (e) { alert('Error voiding transaction'); }
+                        finally { setUndoingTransaction(false); }
+                      }}
+                    >
+                      <ArrowPathIcon className="w-4 h-4 mr-1" /> {undoingTransaction ? 'Voiding...' : 'Inverse/Void'}
+                    </Button>
                   );
                 })()}
                 {selectedTransaction.voided && (

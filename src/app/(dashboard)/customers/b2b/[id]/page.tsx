@@ -3797,8 +3797,8 @@ export default function B2BCustomerDetailPage() {
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                     Date / Time
                   </th>
-                  <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                    Bill S.No
+                  <th className="px-6 py-3 text-center text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                    Bill S.No / Ref
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
                     Transaction Type
@@ -3827,8 +3827,26 @@ export default function B2BCustomerDetailPage() {
                       <div className="text-sm font-medium text-gray-900">{formatDate(transaction.date)}</div>
                       <div className="text-xs text-gray-500 mt-0.5">{formatTime(transaction.time)}</div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm font-mono text-gray-900">
-                      {transaction.billSno}
+                    <td className="px-6 py-4 whitespace-nowrap text-center">
+                      <div className="text-sm font-mono text-gray-500">{transaction.billSno}</div>
+                      {(() => {
+                        const rawRef = (transaction.paymentReference || '').trim();
+                        const displayRef =
+                          rawRef &&
+                            rawRef !== OPENING_DUES_REF &&
+                            rawRef !== BALANCE_DISCOUNT_REF &&
+                            rawRef !== 'Payment'
+                            ? rawRef
+                            : '';
+                        return displayRef ? (
+                          <div
+                            className="text-xs font-medium text-gray-900 mt-0.5 max-w-[140px] mx-auto truncate"
+                            title={displayRef}
+                          >
+                            {displayRef}
+                          </div>
+                        ) : null;
+                      })()}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       {(() => {
