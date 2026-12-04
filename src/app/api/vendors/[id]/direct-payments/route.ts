@@ -48,6 +48,13 @@ export async function GET(
         ...dateFilter,
         ...regionScopedWhere(regionId),
       },
+      include: {
+        purchaseBatch: {
+          select: {
+            notes: true,
+          },
+        },
+      },
       orderBy: [
         {
           createdAt: 'desc'
@@ -58,7 +65,12 @@ export async function GET(
       ]
     });
 
-    return NextResponse.json({ payments });
+    const normalizedPayments = payments.map(({ purchaseBatch, ...payment }) => ({
+      ...payment,
+      reference: payment.reference || purchaseBatch?.notes || null,
+    }));
+
+    return NextResponse.json({ payments: normalizedPayments });
   } catch (error) {
     console.error('Error fetching vendor payments:', error);
     return NextResponse.json(

@@ -22,9 +22,11 @@ export type ClosingPdfEntryRow = {
   walletLabel: string;
   direction: string;
   amount: number;
+  source?: string;
   sourceLabel: string;
   partyName: string;
   details: string;
+  reference?: string | null;
   recordedBy: string | null;
 };
 
@@ -171,16 +173,18 @@ export function buildCashClosingPdf(input: ClosingPdfInput): Blob {
     body:
       input.entries.length > 0
         ? input.entries.map((e) => [
-            e.dateLabel,
-            e.timeLabel,
-            e.walletLabel,
-            e.direction,
-            formatRs(e.amount),
-            e.sourceLabel,
-            e.partyName,
-            e.details || '—',
-            e.recordedBy || '—',
-          ])
+          e.dateLabel,
+          e.timeLabel,
+          e.walletLabel,
+          e.direction,
+          formatRs(e.amount),
+          e.sourceLabel,
+          e.partyName,
+          e.source === 'VENDOR_PAYMENT' && e.reference
+            ? `${e.details || '—'}\nRef: ${e.reference}`
+            : (e.details || '—'),
+          e.recordedBy || '—',
+        ])
         : [['—', '—', '—', '—', '—', '—', 'No transactions', '—', '—']],
     styles: { fontSize: 7, cellPadding: 1.5, overflow: 'linebreak' },
     headStyles: { fillColor: [51, 65, 85], textColor: 255 },

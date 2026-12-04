@@ -462,9 +462,8 @@ export default function ReportsPage() {
                           <TableCell className="text-sm font-medium">{entry.walletLabel}</TableCell>
                           <TableCell className="text-center">
                             <span
-                              className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                                entry.direction === 'IN' ? 'text-emerald-700' : 'text-rose-700'
-                              }`}
+                              className={`inline-flex items-center gap-1 text-xs font-semibold ${entry.direction === 'IN' ? 'text-emerald-700' : 'text-rose-700'
+                                }`}
                             >
                               {entry.direction === 'IN' ? (
                                 <ArrowDownIcon className="w-3.5 h-3.5" />
@@ -475,9 +474,8 @@ export default function ReportsPage() {
                             </span>
                           </TableCell>
                           <TableCell
-                            className={`text-center font-bold ${
-                              entry.direction === 'IN' ? 'text-emerald-700' : 'text-rose-700'
-                            }`}
+                            className={`text-center font-bold ${entry.direction === 'IN' ? 'text-emerald-700' : 'text-rose-700'
+                              }`}
                           >
                             {formatCurrency(entry.amount)}
                           </TableCell>
@@ -488,6 +486,11 @@ export default function ReportsPage() {
                           </TableCell>
                           <TableCell className="text-sm text-gray-600 max-w-[220px]">
                             <span className="line-clamp-2">{entry.details || '—'}</span>
+                            {entry.reference && entry.source === 'VENDOR_PAYMENT' && (
+                              <span className="block text-xs text-gray-500 mt-0.5 truncate" title={entry.reference}>
+                                Ref: {entry.reference}
+                              </span>
+                            )}
                           </TableCell>
                           <TableCell className="text-sm text-gray-600">
                             {entry.recordedBy || '—'}

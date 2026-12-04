@@ -154,10 +154,15 @@ export default function VendorExportModal({
       if (!acc[key]) {
         acc[key] = {
           ...entry,
+          notes: entry.notes || entry.purchaseBatch?.notes || null,
           items: [],
           totalPrice: 0,
           status: entry.status === 'CANCELLED' ? 'UNDONE' : entry.status,
         };
+      }
+
+      if (!acc[key].notes && (entry.notes || entry.purchaseBatch?.notes)) {
+        acc[key].notes = entry.notes || entry.purchaseBatch?.notes;
       }
 
       acc[key].items.push(entry);
@@ -367,9 +372,14 @@ export default function VendorExportModal({
 
           // Build purchase data with conditional category column
           const purchaseData = purchases.map((purchase, index) => {
+            const invoiceNumber = purchase.invoiceNumber || 'N/A';
+            const invoiceCell = purchase.notes
+              ? `${invoiceNumber}\nRef: ${purchase.notes}`
+              : invoiceNumber;
+
             const baseRow = [
               index + 1,
-              purchase.invoiceNumber || 'N/A',
+              invoiceCell,
               formatDate(purchase.purchaseDate),
               purchase.itemName || 'N/A',
               purchase.quantity || 0,
@@ -410,7 +420,7 @@ export default function VendorExportModal({
           purchaseData.push(totalRow);
 
           // Build header row with conditional category column
-          const headerRow = ['#', 'Invoice', 'Date', 'Item', 'Qty', 'Unit Price (Rs)', 'Total (Rs)', 'Status'];
+          const headerRow = ['#', 'Invoice / Ref', 'Date', 'Item', 'Qty', 'Unit Price (Rs)', 'Total (Rs)', 'Status'];
           if (isAccessoriesPurchase) {
             headerRow.splice(3, 0, 'Category'); // Insert Category at index 3, before Item
           }
@@ -428,8 +438,8 @@ export default function VendorExportModal({
             columnStyles[3] = { cellWidth: 20 }; // Category
             columnStyles[4] = { cellWidth: 28 }; // Item
             columnStyles[5] = { halign: 'center', cellWidth: 12 }; // Qty
-            columnStyles[6] = { halign: 'right', cellWidth: 24, overflow: 'linebreak' }; // Unit Price
-            columnStyles[7] = { halign: 'right', cellWidth: 24, overflow: 'linebreak' }; // Total
+            columnStyles[6] = { halign: 'center', cellWidth: 24, overflow: 'linebreak' }; // Unit Price
+            columnStyles[7] = { halign: 'center', cellWidth: 24, overflow: 'linebreak' }; // Total
             columnStyles[8] = { halign: 'center', cellWidth: 16 }; // Status
           } else {
             // Without Category column: #, Invoice, Date, Item, Qty, Unit Price, Total, Status
@@ -438,11 +448,13 @@ export default function VendorExportModal({
             columnStyles[2] = { cellWidth: 20 }; // Date
             columnStyles[3] = { cellWidth: 35 }; // Item
             columnStyles[4] = { halign: 'center', cellWidth: 15 }; // Qty
-            columnStyles[5] = { halign: 'right', cellWidth: 25, overflow: 'linebreak' }; // Unit Price
-            columnStyles[6] = { halign: 'right', cellWidth: 25, overflow: 'linebreak' }; // Total
+            columnStyles[5] = { halign: 'center', cellWidth: 25, overflow: 'linebreak' }; // Unit Price
+            columnStyles[6] = { halign: 'center', cellWidth: 25, overflow: 'linebreak' }; // Total
             columnStyles[7] = { halign: 'center', cellWidth: 20 }; // Status
           }
 
+          const unitPriceColIndex = isAccessoriesPurchase ? 6 : 5;
+          const totalColIndex = isAccessoriesPurchase ? 7 : 6;
           const statusColIndex = isAccessoriesPurchase ? 8 : 7;
 
           autoTable(doc, {
@@ -469,6 +481,9 @@ export default function VendorExportModal({
             columnStyles: columnStyles,
             margin: { left: 15, right: 15, bottom: 35 },
             didParseCell: (data) => {
+              if (data.column.index === unitPriceColIndex || data.column.index === totalColIndex) {
+                data.cell.styles.halign = 'center';
+              }
               if (data.section !== 'body') return;
               const raw = data.row.raw as any[];
               if (!Array.isArray(raw) || raw[statusColIndex] !== 'UNDONE') return;
@@ -545,10 +560,15 @@ export default function VendorExportModal({
               0: { halign: 'center', cellWidth: 8 },
               1: { cellWidth: 16 },
               2: { halign: 'center', cellWidth: 16 },
-              3: { halign: 'right', cellWidth: 26, overflow: 'linebreak' },
+              3: { halign: 'center', cellWidth: 26, overflow: 'linebreak' },
               4: { cellWidth: 34 },
               5: { halign: 'center', cellWidth: 18 },
               6: { cellWidth: 62 }
+            },
+            didParseCell: (data) => {
+              if (data.column.index === 3) {
+                data.cell.styles.halign = 'center';
+              }
             },
             margin: { left: 15, right: 15, bottom: 35 }
           });

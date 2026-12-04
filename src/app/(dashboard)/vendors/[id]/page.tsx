@@ -597,7 +597,7 @@ export default function VendorDetailPage() {
           invoiceNumber: entry.invoiceNumber,
           purchaseDate: entry.purchaseDate,
           status: entry.status,
-          notes: entry.notes,
+          notes: entry.notes || entry.purchaseBatch?.notes || null,
           items: [],
           totalPrice: 0,
           purchaseBatchId: entry.purchaseBatchId || entry.purchaseBatch?.id || null,
@@ -617,6 +617,9 @@ export default function VendorDetailPage() {
       if (!acc[invoiceNumber].purchaseBatch && entry.purchaseBatch) {
         acc[invoiceNumber].purchaseBatch = entry.purchaseBatch;
         acc[invoiceNumber].purchaseBatchId = entry.purchaseBatch.id;
+      }
+      if (!acc[invoiceNumber].notes && (entry.notes || entry.purchaseBatch?.notes)) {
+        acc[invoiceNumber].notes = entry.notes || entry.purchaseBatch?.notes;
       }
       // Cancelled/undone wins over other statuses for display
       if (entry.status === 'CANCELLED' || entry.purchaseBatch?.status === 'UNDONE') {
@@ -2134,7 +2137,7 @@ export default function VendorDetailPage() {
                           ...purchaseFormData,
                           notes: e.target.value
                         })}
-                        placeholder="Additional notes"
+                        placeholder="Physical bill no. / additional notes"
                         className="h-9 text-sm"
                       />
                     </div>
@@ -3079,12 +3082,19 @@ export default function VendorDetailPage() {
                     <CardContent className="p-3">
                       <div className="flex justify-between items-start mb-2">
                         <div>
-                          <h3 className="font-semibold text-gray-900 leading-tight">
-                            {purchase.invoiceNumber || 'No Invoice Number'}
-                          </h3>
-                          <p className="text-xs text-gray-500">
-                            {formatDateTime(purchase.purchaseDate)}
-                          </p>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h3 className="font-semibold text-gray-900 leading-tight">
+                                {purchase.invoiceNumber || 'No Invoice Number'}
+                              </h3>
+                              {purchase.notes && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                                  Bill / Ref: {purchase.notes}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-gray-500 mt-0.5">
+                              {formatDateTime(purchase.purchaseDate)}
+                            </p>
                         </div>
                         <div className="flex items-center gap-2">
                           {/* Make Payment Button for Unpaid/Partial Entries */}
@@ -3233,16 +3243,6 @@ export default function VendorDetailPage() {
                           )}
 
                       </div>
-
-                      {/* Notes */}
-                      {purchase.notes && (
-                        <div className="mt-2 pt-2 border-t border-gray-200">
-                          <h4 className="text-xs font-medium text-gray-700 mb-1">
-                            Notes
-                          </h4>
-                          <p className="text-xs text-gray-600">{purchase.notes}</p>
-                        </div>
-                      )}
 
                       {/* Undo audit details */}
                       {purchase.status === 'CANCELLED' && purchase.purchaseBatch?.undoReason && (

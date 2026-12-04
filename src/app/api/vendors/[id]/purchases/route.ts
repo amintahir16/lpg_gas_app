@@ -52,6 +52,7 @@ export async function GET(
             id: true,
             status: true,
             basePricePer11_8kg: true,
+            notes: true,
             undoReason: true,
             undoneAt: true,
             undoneBy: true,
@@ -95,6 +96,7 @@ export async function POST(
     const { id } = await params;
     const body = await request.json();
     const { items, invoiceNumber, notes, purchaseDate, paidAmount, paymentMethod, totalAmount: requestTotalAmount, pricePer11_8kg } = body;
+    const trimmedNotes = typeof notes === 'string' && notes.trim() ? notes.trim() : null;
 
     console.log('Received purchase data:', {
       vendorId: id,
@@ -240,7 +242,7 @@ export async function POST(
           purchaseDate: resolvedPurchaseDate,
           totalAmount,
           basePricePer11_8kg: resolvedBasePricePer11_8kg,
-          notes: notes || null,
+          notes: trimmedNotes,
           status: 'ACTIVE',
           createdBy: session.user.id,
           ...(regionId ? { regionId } : {}),
@@ -271,7 +273,7 @@ export async function POST(
               status: entryStatus as any,
               purchaseDate: resolvedPurchaseDate,
               invoiceNumber,
-              notes,
+              notes: trimmedNotes,
               purchaseBatchId: batch.id,
               ...(regionId ? { regionId } : {}),
             }
@@ -288,6 +290,7 @@ export async function POST(
             paymentDate: resolvedPurchaseDate,
             method: (paymentMethod || 'CASH') as any,
             status: 'COMPLETED',
+            reference: trimmedNotes,
             description: `Payment for invoice ${invoiceNumber}`,
             createdBy: session.user.id,
             purchaseBatchId: batch.id,

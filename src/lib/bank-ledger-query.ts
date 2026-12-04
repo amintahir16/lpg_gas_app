@@ -235,6 +235,7 @@ export async function buildBankLedgerEntries(
           select: { name: true, firstName: true, lastName: true, email: true },
         },
         vendor: { select: { companyName: true, contactPerson: true } },
+        purchaseBatch: { select: { notes: true } },
       },
       orderBy: { paymentDate: 'desc' },
     }),
@@ -373,15 +374,15 @@ export async function buildBankLedgerEntries(
   const users =
     creatorIds.size > 0
       ? await prisma.user.findMany({
-          where: { id: { in: Array.from(creatorIds) } },
-          select: {
-            id: true,
-            name: true,
-            firstName: true,
-            lastName: true,
-            email: true,
-          },
-        })
+        where: { id: { in: Array.from(creatorIds) } },
+        select: {
+          id: true,
+          name: true,
+          firstName: true,
+          lastName: true,
+          email: true,
+        },
+      })
       : [];
   const userNameById = new Map(
     users.map((u) => [u.id, userDisplayName(u) || u.id] as const)
@@ -643,8 +644,8 @@ export async function buildBankLedgerEntries(
         (payment.vendor.contactPerson
           ? `Paid to ${payment.vendor.contactPerson}`
           : 'Vendor payment'),
-      reference: payment.reference || null,
-      notes: payment.description,
+      reference: payment.reference || payment.purchaseBatch?.notes || null,
+      notes: payment.purchaseBatch?.notes || payment.description,
       typeDetail: 'Vendor payment',
     });
   }

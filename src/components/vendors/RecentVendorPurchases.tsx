@@ -295,6 +295,14 @@ export default function RecentVendorPurchases() {
                               {purchase.invoiceNumber}
                             </span>
                           )}
+                          {purchase.notes && (
+                            <span
+                              className="inline-flex items-center font-medium text-[11px] text-blue-700 bg-blue-50 border border-blue-200/70 px-1.5 py-0.5 rounded max-w-[180px] truncate"
+                              title={purchase.notes}
+                            >
+                              Ref: {purchase.notes}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>

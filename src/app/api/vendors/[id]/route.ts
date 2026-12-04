@@ -36,6 +36,7 @@ export async function GET(
                 id: true,
                 status: true,
                 basePricePer11_8kg: true,
+                notes: true,
                 undoReason: true,
                 undoneAt: true,
                 undoneBy: true,
