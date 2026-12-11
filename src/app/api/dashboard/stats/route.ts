@@ -75,6 +75,8 @@ export async function GET(request: NextRequest) {
     let startDate: Date;
     let endDate: Date;
     let period: FinancialPeriodMode = 'month';
+    let month: number | null = null;
+    let year = new Date().getFullYear();
     let periodLabel = '';
 
     if (hasPeriodParams) {
@@ -87,6 +89,8 @@ export async function GET(request: NextRequest) {
       startDate = resolved.startDate;
       endDate = resolved.endDate;
       period = resolved.period;
+      month = resolved.month;
+      year = resolved.year;
       periodLabel = resolved.label;
     } else {
       // Legacy startDate/endDate support (presets)
@@ -386,27 +390,13 @@ export async function GET(request: NextRequest) {
     rangeProfit -= balanceDiscountProfitDeduction(kpiAllowance);
 
     // 3.5. Expenses and Vendor Balance (within date range)
-    // RENT expenses use expenseDate=15th of month which can be in the future,
-    // so we also match RENT by month/year for any month that overlaps the range.
-    const monthsCovered: Array<{ month: number; year: number }> = [];
-    if (period !== 'all') {
-      const cursor = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
-      while (cursor <= endDate) {
-        monthsCovered.push({ month: cursor.getMonth() + 1, year: cursor.getFullYear() });
-        cursor.setMonth(cursor.getMonth() + 1);
-      }
-    }
-    const rentMonthConditions = monthsCovered.map(m => ({ type: 'RENT' as const, month: m.month, year: m.year }));
-
+    // Match Financial Management (/api/financial/summary & /expenses): filter all office expenses (RENT, DAILY, VEHICLE) by expenseDate.
     const officeExpenseWhere: Prisma.OfficeExpenseWhereInput =
       period === 'all'
         ? { ...regionScope }
         : {
             ...regionScope,
-            OR: [
-              { expenseDate: { gte: startDate, lte: endDate }, type: { in: ['DAILY', 'VEHICLE'] as const } },
-              ...rentMonthConditions,
-            ],
+            expenseDate: { gte: startDate, lte: endDate },
           };
 
     const [
@@ -473,8 +463,17 @@ export async function GET(request: NextRequest) {
       .filter((c) => isCylinderPurchaseCategory(c.slug, c.name))
       .map((c) => c.id);
 
-    // 3.6. Salaries (within date range, by paidDate)
+    // 3.6. Salaries (aligned with Financial Management: day/legacy by paidDate, month by month+year, year by year, all unrestricted)
     // B2C security return retention (25% of original deposit) is included in Period Revenue below
+    const salaryWhere: Prisma.SalaryRecordWhereInput =
+      !hasPeriodParams || period === 'day'
+        ? { paidDate: { gte: startDate, lte: endDate }, ...regionScope }
+        : period === 'all'
+          ? { ...regionScope }
+          : period === 'year'
+            ? { year, ...regionScope }
+            : { month: month ?? startDate.getMonth() + 1, year, ...regionScope };
+
     const [deductiblePaymentsSum, salariesSum, b2cSecurityRetentionSum] = await Promise.all([
       cylinderPurchaseCategoryIds.length === 0
         ? Promise.resolve(paymentsSum)
@@ -493,10 +492,7 @@ export async function GET(request: NextRequest) {
             _sum: { amount: true },
           }),
       prisma.salaryRecord.aggregate({
-        where: {
-          paidDate: { gte: startDate, lte: endDate },
-          ...regionScope,
-        },
+        where: salaryWhere,
         _sum: { amount: true },
       }),
       prisma.b2CCylinderHolding.aggregate({
