@@ -159,3 +159,27 @@ export function summarizeLineItems(
     })
     .join(', ');
 }
+
+/**
+ * Compute post-transaction running balances for newest-first ledger entries
+ * by walking chronologically (oldest → newest) from `openingBalance`.
+ */
+export function computeLedgerRunningBalances(
+  entries: ReadonlyArray<Pick<BankLedgerEntry, 'direction' | 'amount'>>,
+  openingBalance = 0
+): number[] {
+  const balances = new Array<number>(entries.length);
+  let running = Number.isFinite(openingBalance) ? openingBalance : 0;
+
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    const amt = Number(entry.amount || 0);
+    if (Number.isFinite(amt)) {
+      running += entry.direction === 'IN' ? amt : -amt;
+    }
+    const rounded = Math.round(running * 100) / 100;
+    balances[i] = Object.is(rounded, -0) ? 0 : rounded;
+  }
+
+  return balances;
+}

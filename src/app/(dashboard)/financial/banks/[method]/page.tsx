@@ -35,7 +35,7 @@ import {
   formatPaymentMethodLabel,
   type BankWalletOption,
 } from '@/lib/payment-methods';
-import type { BankLedgerEntry } from '@/lib/bank-ledger';
+import { computeLedgerRunningBalances, type BankLedgerEntry } from '@/lib/bank-ledger';
 import { TableSkeleton } from '@/components/skeletons';
 
 interface BankLedgerResponse {
@@ -119,6 +119,10 @@ export default function BankMethodDetailPage() {
   const displayLabel = periodLabel || resolvedLabel;
   const methodLabel = walletMeta?.name || formatPaymentMethodLabel(method);
   const styles = getWalletStyle(method, walletMeta);
+  const runningBalances = useMemo(
+    () => computeLedgerRunningBalances(entries, summary.opening ?? 0),
+    [entries, summary.opening]
+  );
 
   useEffect(() => {
     if (!method) return;
@@ -347,8 +351,9 @@ export default function BankMethodDetailPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {entries.map((entry) => {
+                  {entries.map((entry, index) => {
                     const isIn = entry.direction === 'IN';
+                    const runningBalance = runningBalances[index] ?? 0;
                     return (
                       <TableRow key={entry.id} className="align-top hover:bg-gray-50/60">
                         <TableCell className="whitespace-nowrap">
@@ -375,13 +380,26 @@ export default function BankMethodDetailPage() {
                             {isIn ? 'IN' : 'OUT'}
                           </Badge>
                         </TableCell>
-                        <TableCell
-                          className={`text-right font-bold whitespace-nowrap ${
-                            isIn ? 'text-emerald-700' : 'text-rose-700'
-                          }`}
-                        >
-                          {isIn ? '+' : '−'}
-                          {formatCurrency(entry.amount)}
+                        <TableCell className="text-right whitespace-nowrap tabular-nums">
+                          <div
+                            className={`font-bold ${
+                              isIn ? 'text-emerald-700' : 'text-rose-700'
+                            }`}
+                          >
+                            {isIn ? '+' : '−'}
+                            {formatCurrency(entry.amount)}
+                          </div>
+                          <div
+                            className={`text-xs font-medium mt-0.5 ${
+                              runningBalance > 0
+                                ? 'text-emerald-600'
+                                : runningBalance < 0
+                                  ? 'text-rose-600'
+                                  : 'text-gray-500'
+                            }`}
+                          >
+                            Bal: {formatCurrency(runningBalance)}
+                          </div>
                         </TableCell>
                         <TableCell className="whitespace-nowrap">
                           {entry.regionName ? (
