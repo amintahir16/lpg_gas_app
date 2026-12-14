@@ -96,8 +96,8 @@ export function b2cSalesAmount(input: {
   return Math.max(
     0,
     Number(input.totalAmount || 0) -
-      securityLines +
-      Number(input.deliveryCharges || 0)
+    securityLines +
+    Number(input.deliveryCharges || 0)
   );
 }
 
@@ -284,18 +284,18 @@ export function buildB2bActivityRow(t: {
   const unpaidAmount = isPayment
     ? 0
     : Number(
-        t.unpaidAmount != null
-          ? t.unpaidAmount
-          : Math.max(0, totalAmount - paidAmount)
-      );
+      t.unpaidAmount != null
+        ? t.unpaidAmount
+        : Math.max(0, totalAmount - paidAmount)
+    );
   const paymentStatus = isPayment
     ? 'RECEIVED'
     : t.paymentStatus ||
-      (unpaidAmount <= 0 && totalAmount > 0
-        ? 'FULLY_PAID'
-        : paidAmount > 0
-          ? 'PARTIAL'
-          : 'UNPAID');
+    (unpaidAmount <= 0 && totalAmount > 0
+      ? 'FULLY_PAID'
+      : paidAmount > 0
+        ? 'PARTIAL'
+        : 'UNPAID');
 
   return {
     id: `b2b-${t.id}`,
@@ -351,8 +351,8 @@ export function buildB2cRetentionActivityRow(h: {
     type: 'b2c_retention',
     title: 'B2C Security Retention',
     description: cyl
-      ? `${cyl} security retained (25%) from ${customer}`
-      : `Security retained (25%) from ${customer}`,
+      ? `${cyl} security retained from ${customer}`
+      : `Security retained from ${customer}`,
     time: when.toISOString(),
     amount,
     totalAmount: amount,

@@ -88,8 +88,8 @@ function b2cActiveHoldingFilter(
     isReturned: false,
     ...(key
       ? {
-          OR: [{ cylinderVariantKey: key }, { cylinderVariantKey: null }],
-        }
+        OR: [{ cylinderVariantKey: key }, { cylinderVariantKey: null }],
+      }
       : { cylinderVariantKey: null }),
   };
 }
@@ -185,7 +185,7 @@ export async function POST(request: NextRequest) {
       return sum + ((item.costPerPiece || 0) * item.quantity);
     }, 0);
 
-    // Security return: 75% of original deposit refunded to customer; 25% retention is profit (see return loop).
+    // Security return: entered Return Amount is refunded to customer; remaining deposit is retained as profit (see return loop).
 
     // Realized gas profit tracks edited unit price: (sell − cost) × qty.
     // Margin category still drives default pricing; used as fallback if cost missing.
@@ -362,19 +362,48 @@ export async function POST(request: NextRequest) {
                 item.cylinderType,
                 item.cylinderVariantKey,
               ),
-              orderBy: { issueDate: 'asc' }
+              orderBy: [{ issueDate: 'desc' }, { id: 'desc' }]
             });
 
+            const refundPerCylinder = Math.max(0, Number(item.pricePerItem) || 0);
+            const matchedSlices: Array<{ holding: (typeof holdings)[number]; returnQuantity: number }> = [];
             let remainingQuantity = item.quantity;
             for (const holding of holdings) {
               if (remainingQuantity <= 0) break;
-
               const returnQuantity = Math.min(remainingQuantity, holding.quantity);
-              // 25% of original security per cylinder retained as profit (75% refunded to customer)
-              const deductionPerCylinder = Number(holding.securityAmount) * 0.25;
-              const totalDeduction = deductionPerCylinder * returnQuantity;
+              matchedSlices.push({ holding, returnQuantity });
+              remainingQuantity -= returnQuantity;
+            }
 
-              // Add deduction to security return profit (this is our profit from the return)
+            const totalReturnedQty = matchedSlices.reduce((s, m) => s + m.returnQuantity, 0);
+            const totalOriginalSecurity = matchedSlices.reduce(
+              (s, m) => s + Number(m.holding.securityAmount) * m.returnQuantity,
+              0
+            );
+            const totalRefund = refundPerCylinder * totalReturnedQty;
+
+            if (totalReturnedQty > 0 && totalRefund > totalOriginalSecurity) {
+              throw new Error(
+                `Return amount (Rs ${totalRefund.toLocaleString()}) cannot exceed held security deposit (Rs ${totalOriginalSecurity.toLocaleString()})`
+              );
+            }
+
+            // Refund entered Return Amount to customer; retain remaining deposit as profit
+            let remainingRefund = totalRefund;
+            let remainingOriginal = totalOriginalSecurity;
+            for (let idx = 0; idx < matchedSlices.length; idx++) {
+              const { holding, returnQuantity } = matchedSlices[idx];
+              const sliceOriginal = Number(holding.securityAmount) * returnQuantity;
+              remainingOriginal -= sliceOriginal;
+              const minRefundNeededHere = Math.max(0, remainingRefund - remainingOriginal);
+              const desiredRefund = refundPerCylinder * returnQuantity;
+              const sliceRefund = Math.min(
+                sliceOriginal,
+                Math.max(minRefundNeededHere, Math.min(desiredRefund, remainingRefund))
+              );
+              remainingRefund -= sliceRefund;
+              const totalDeduction = Math.max(0, sliceOriginal - sliceRefund);
+
               calculatedSecurityReturnProfit += totalDeduction;
 
               await tx.b2CCylinderHolding.update({
@@ -385,8 +414,6 @@ export async function POST(request: NextRequest) {
                   returnDeduction: totalDeduction
                 }
               });
-
-              remainingQuantity -= returnQuantity;
             }
           }
         }
@@ -482,7 +509,7 @@ export async function POST(request: NextRequest) {
                 parsed?.capacity ?? getCapacityFromTypeString(cylinderType);
               const typeNameCreated =
                 parsed?.normalizedTypeNameLower &&
-                parsed.normalizedTypeNameLower !== 'null'
+                  parsed.normalizedTypeNameLower !== 'null'
                   ? parsed.normalizedTypeNameLower.replace(/\b\w/g, (c) => c.toUpperCase())
                   : null;
 
@@ -689,9 +716,16 @@ export async function POST(request: NextRequest) {
 
   } catch (error) {
     console.error('Error creating B2C transaction:', error);
-    return NextResponse.json(
-      { error: 'Failed to create transaction' },
-      { status: 500 }
-    );
+      if (
+        error instanceof Error &&
+        (error.message.startsWith('Return amount (') ||
+          error.message.startsWith('Insufficient inventory:'))
+      ) {
+        return NextResponse.json({ error: error.message }, { status: 400 });
+      }
+      return NextResponse.json(
+        { error: 'Failed to create transaction' },
+        { status: 500 }
+      );
+    }
   }
-}

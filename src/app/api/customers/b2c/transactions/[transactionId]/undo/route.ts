@@ -23,7 +23,7 @@ export async function POST(
 ) {
   try {
     const session = await getServerSession(authOptions);
-    
+
     if (!session?.user || (session.user.role !== 'ADMIN' && session.user.role !== 'SUPER_ADMIN')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -83,7 +83,7 @@ export async function POST(
 
       // Subtract the actual profit from customer
       const newTotalProfit = Math.max(0, parseFloat(customer.totalProfit.toString()) - parseFloat(transaction.actualProfit.toString()));
-      
+
       await tx.b2CCustomer.update({
         where: { id: transaction.customerId },
         data: {
@@ -98,7 +98,7 @@ export async function POST(
             // Security deposit was made - need to reverse:
             // - Return cylinders from WITH_CUSTOMER back to FULL
             // - Delete cylinder holding records
-            
+
             const cylinderType = item.cylinderType;
             const quantity = Number(item.quantity);
             const variantWhere = buildPrismaCylinderVariantWhere(
@@ -154,7 +154,7 @@ export async function POST(
             // Security return - need to reverse:
             // - Mark holdings as not returned
             // - Return cylinders from EMPTY back to WITH_CUSTOMER (or mark holdings as active)
-            
+
             const cylinderType = item.cylinderType; // Use string directly
             const quantity = Number(item.quantity);
 
@@ -165,7 +165,7 @@ export async function POST(
             transactionDateStart.setHours(0, 0, 0, 0);
             const transactionDateEnd = new Date(transactionDate);
             transactionDateEnd.setHours(23, 59, 59, 999);
-            
+
             const returnedHoldings = await tx.b2CCylinderHolding.findMany({
               where: {
                 customerId: transaction.customerId,
@@ -179,7 +179,7 @@ export async function POST(
                   ? { cylinderVariantKey: item.cylinderVariantKey.trim() }
                   : { cylinderVariantKey: null }),
               },
-              orderBy: { issueDate: 'asc' },
+              orderBy: [{ issueDate: 'desc' }, { id: 'desc' }],
               take: quantity
             });
 
@@ -237,17 +237,17 @@ export async function POST(
       if (transaction.accessoryItems && transaction.accessoryItems.length > 0) {
         for (const item of transaction.accessoryItems) {
           if (item.quantity <= 0) continue;
-          
+
           const quantity = Number(item.quantity);
           const productName = item.productName || '';
-          
+
           // Parse category and itemType from productName (format: "Category - ItemType")
           const parts = productName.split(' - ');
           const category = parts[0] || '';
           const itemType = parts[1] || category; // Fallback to category if no separator
-          
+
           console.log(`Reversing accessory: ${category} - ${itemType}, quantity: ${quantity}`);
-          
+
           // Try to find in CustomItem table (region-scoped)
           const customItem = await tx.customItem.findFirst({
             where: {
@@ -257,12 +257,12 @@ export async function POST(
               ...regionScopedWhere(inventoryRegionId),
             }
           });
-          
+
           if (customItem) {
             // Reverse the deduction by incrementing quantity
             const newQuantity = customItem.quantity + quantity;
             const newTotalCost = newQuantity * Number(customItem.costPerPiece);
-            
+
             await tx.customItem.update({
               where: { id: customItem.id },
               data: {
@@ -379,9 +379,9 @@ export async function POST(
       console.error('B2C undo post-commit side effects failed:', sideEffectError);
     }
 
-    return NextResponse.json({ 
-      success: true, 
-      message: 'Transaction successfully voided and all changes reversed' 
+    return NextResponse.json({
+      success: true,
+      message: 'Transaction successfully voided and all changes reversed'
     });
   } catch (error) {
     console.error('Error undoing transaction:', error);

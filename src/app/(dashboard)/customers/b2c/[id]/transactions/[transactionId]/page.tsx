@@ -333,7 +333,7 @@ export default function B2CTransactionDetailPage() {
           <CardHeader>
             <CardTitle className="text-lg font-semibold text-gray-900">Security Deposit</CardTitle>
             <CardDescription className="text-gray-600 font-medium">
-              On return, the customer receives 75% of the original security per cylinder; 25% is retained as profit
+              On return, the entered return amount is refunded to the customer and any remaining security deposit is retained as profit
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -358,7 +358,7 @@ export default function B2CTransactionDetailPage() {
                     <TableCell className="font-semibold">Rs {Number(item.totalPrice).toFixed(2)}</TableCell>
                     <TableCell>
                       <Badge variant={item.isReturn ? 'warning' : 'success'} className="font-semibold">
-                        {item.isReturn ? 'Return (70% refund)' : 'New Deposit'}
+                        {item.isReturn ? 'Return (Refund)' : 'New Deposit'}
                       </Badge>
                     </TableCell>
                   </TableRow>
@@ -457,21 +457,24 @@ export default function B2CTransactionDetailPage() {
                 <span className="text-green-700">Delivery Profit:</span>
                 <span className="font-semibold text-green-700">Rs {(Number(transaction.deliveryCharges) - Number(transaction.deliveryCost)).toFixed(2)}</span>
               </div>
-              {transaction.securityItems.some(item => item.isReturn) && (
-                <div className="flex justify-between">
-                  <span className="text-green-700">Security retention (25%):</span>
-                  <span className="font-semibold text-green-700">
-                    Rs {transaction.securityItems.reduce((sum, item) => {
-                      if (item.isReturn) {
-                        const originalSecurity = item.pricePerItem / 0.75;
-                        const deduction = originalSecurity * 0.25;
-                        return sum + (deduction * item.quantity);
-                      }
-                      return sum;
-                    }, 0).toFixed(2)}
-                  </span>
-                </div>
-              )}
+              {transaction.securityItems.some(item => item.isReturn) && (() => {
+                const gasProfit = transaction.gasItems.reduce((sum, item) => sum + Number(item.profitMargin), 0);
+                const accessoryProfit = transaction.accessoryItems.reduce((sum, item) => sum + Number(item.profitMargin), 0);
+                const deliveryProfit = Number(transaction.deliveryCharges) - Number(transaction.deliveryCost);
+                const discountAmt = Number(transaction.discountAmount || 0);
+                const securityRetentionProfit = Math.max(
+                  0,
+                  Number(transaction.actualProfit) - (gasProfit + accessoryProfit + deliveryProfit - discountAmt)
+                );
+                return (
+                  <div className="flex justify-between">
+                    <span className="text-green-700">Security retention:</span>
+                    <span className="font-semibold text-green-700">
+                      Rs {securityRetentionProfit.toFixed(2)}
+                    </span>
+                  </div>
+                );
+              })()}
               {Number(transaction.discountAmount) > 0 && (
                 <div className="flex justify-between">
                   <span className="text-green-700">Discount:</span>

@@ -237,7 +237,7 @@ export async function GET(request: NextRequest) {
 
             const typeLabel = typeLabels.get(g.cylinderType) || g.cylinderType;
             cylinders.push({
-                name: `${typeLabel} — security return (25% retained)`,
+                name: `${typeLabel} — security return (retained)`,
                 type: 'Cylinder',
                 rawType: g.cylinderType,
                 quantity: Number(g._sum.quantity || 0),
