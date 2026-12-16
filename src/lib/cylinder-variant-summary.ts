@@ -17,12 +17,11 @@ function formatVariantLabelFromKeyOrType(item: VariantItemLike): string | null {
       const tn = parsed.normalizedTypeNameLower.replace(/\b\w/g, (c) => c.toUpperCase());
       return `${tn} (${cap}kg)`;
     }
-    return `${getCylinderTypeDisplayName(parsed.cylinderType)} (${cap}kg)`;
+    return getCylinderTypeDisplayName(parsed.cylinderType);
   }
   const ct = item.cylinderType?.trim();
   if (!ct) return null;
-  const cap = getCapacityFromTypeString(ct);
-  return `${getCylinderTypeDisplayName(ct)} (${cap}kg)`;
+  return getCylinderTypeDisplayName(ct);
 }
 
 /**

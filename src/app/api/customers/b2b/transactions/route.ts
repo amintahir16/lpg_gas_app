@@ -24,7 +24,7 @@ import {
   b2bReleaseHeldCylinderData,
   prismaB2bCustomerHeldCylinderWhere,
 } from '@/lib/b2b-customer-cylinder-location';
-import { buildCylinderVariantSummary } from '@/lib/cylinder-variant-summary';
+import { formatB2bTransactionActivity } from '@/lib/transaction-activity-summary';
 import {
   invalidateB2BCustomerCache,
   recordB2BCustomerActivity,
@@ -683,31 +683,37 @@ export async function POST(request: NextRequest) {
       const total = isBalanceDiscount ? postedAmount : parseFloat(totalAmount);
       const transactionLink = `/customers/b2b/${customerId}?tx=${result.id}`;
 
-      const detailsParts: string[] = [
-        `Type: ${isBalanceDiscount ? 'BALANCE_DISCOUNT' : transactionType}`,
-        `Customer: ${customerName}`,
-        `Bill #: ${result.billSno}`,
-        `Total: Rs ${total.toLocaleString()}`,
-      ];
-      if (paidAmountValue !== null) detailsParts.push(`Paid: Rs ${paidAmountValue.toLocaleString()}`);
-      if (paymentMethod) detailsParts.push(`Method: ${paymentMethod}`);
-      if (gasItems.length) detailsParts.push(`Gas items: ${gasItems.length}`);
-      if (accessoryItems.length) detailsParts.push(`Accessories: ${accessoryItems.length}`);
-      const cylinderSummary = buildCylinderVariantSummary(
-        (gasItems as any[]).map((g) => ({
-          cylinderType: g?.cylinderType ?? null,
-          cylinderVariantKey: g?.cylinderVariantKey ?? null,
-          quantity: Number(g?.delivered ?? g?.quantity ?? g?.emptyReturned ?? 0),
-        })),
-      );
-      if (cylinderSummary) detailsParts.push(`Cylinders: ${cylinderSummary}`);
+      const buybackCreditForLog =
+        isUnifiedTransaction && unifiedSummary
+          ? Number(unifiedSummary.buybackCredit || 0)
+          : (gasItems as Array<{ buybackTotal?: number | string | null }>).reduce(
+              (sum, item) => sum + Number(item?.buybackTotal || 0),
+              0,
+            );
+
+      const activity = formatB2bTransactionActivity({
+        transactionType,
+        customerName,
+        billSno: result.billSno,
+        totalAmount: total,
+        paidAmount: paidAmountValue,
+        unpaidAmount: unpaidAmountValue,
+        discountAmount,
+        buybackCredit: buybackCreditForLog,
+        paymentMethod,
+        notes,
+        paymentReference,
+        isBalanceDiscount,
+        gasItems,
+        accessoryItems,
+      });
 
       await logActivity({
         userId: session.user.id,
         action: ActivityAction.B2B_TRANSACTION_CREATED,
         entityType: 'B2B_TRANSACTION',
         entityId: result.id,
-        details: detailsParts.join(' • '),
+        details: activity.details,
         link: transactionLink,
         regionId,
         metadata: {
@@ -726,10 +732,10 @@ export async function POST(request: NextRequest) {
         actorName: session.user.name || session.user.email || 'A user',
         title: isBalanceDiscount
           ? 'B2B balance discount'
-          : `New B2B ${transactionType} transaction`,
+          : `New B2B ${activity.actionLabel}`,
         message: isBalanceDiscount
           ? `${session.user.name || session.user.email} gave a Rs ${total.toLocaleString()} balance discount to ${customerName} (Bill #${result.billSno}).`
-          : `${session.user.name || session.user.email} recorded a B2B ${transactionType} of Rs ${total.toLocaleString()} for ${customerName} (Bill #${result.billSno}).${cylinderSummary ? ` Items: ${cylinderSummary}.` : ''}`,
+          : `${session.user.name || session.user.email} recorded a B2B ${activity.actionLabel} of Rs ${total.toLocaleString()} for ${customerName} (Bill #${result.billSno}).${activity.itemSummary ? ` ${activity.itemSummary}.` : ''}`,
         link: transactionLink,
         priority: 'MEDIUM',
         regionId,
@@ -740,7 +746,7 @@ export async function POST(request: NextRequest) {
           customerName,
           billSno: result.billSno,
           totalAmount: total,
-          cylinderSummary: cylinderSummary || null,
+          cylinderSummary: activity.itemSummary || null,
         },
       });
 

@@ -16,7 +16,7 @@ import {
   checkAccessoriesForLowStock,
 } from '@/lib/superAdminNotifier';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
-import { buildCylinderVariantSummary } from '@/lib/cylinder-variant-summary';
+import { formatB2cTransactionActivity } from '@/lib/transaction-activity-summary';
 import { normalizePaymentMethodKey } from '@/lib/payment-methods';
 import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { billDiscountAmount } from '@/lib/b2b-bill-discount';
@@ -618,36 +618,25 @@ export async function POST(request: NextRequest) {
       const customerName = customer?.name || 'B2C Customer';
       const link = `/customers/b2c/${customerId}?tx=${transaction.id}`;
 
-      const detailsParts: string[] = [
-        `Customer: ${customerName}`,
-        `Bill #: ${billSno}`,
-        `Total: Rs ${Number(finalAmount).toLocaleString()}`,
-        ...(discountAmount > 0 ? [`Discount: Rs ${discountAmount.toLocaleString()}`] : []),
-      ];
-      if (methodKey) detailsParts.push(`Method: ${methodKey}`);
-      if (gasItems.length) detailsParts.push(`Gas items: ${gasItems.length}`);
-      if (securityItems.length) detailsParts.push(`Security items: ${securityItems.length}`);
-      if (accessoryItems.length) detailsParts.push(`Accessories: ${accessoryItems.length}`);
-      const cylinderSummary = buildCylinderVariantSummary([
-        ...(gasItems as TransactionGasItem[]).map((g) => ({
-          cylinderType: g.cylinderType ?? null,
-          cylinderVariantKey: g.cylinderVariantKey ?? null,
-          quantity: Number(g.quantity || 0),
-        })),
-        ...(securityItems as TransactionSecurityItem[]).map((s) => ({
-          cylinderType: s.cylinderType ?? null,
-          cylinderVariantKey: s.cylinderVariantKey ?? null,
-          quantity: Number(s.quantity || 0),
-        })),
-      ]);
-      if (cylinderSummary) detailsParts.push(`Cylinders: ${cylinderSummary}`);
+      const activity = formatB2cTransactionActivity({
+        customerName,
+        billSno,
+        finalAmount,
+        totalAmount,
+        discountAmount,
+        deliveryCharges: deliveryChargeAmount,
+        paymentMethod: methodKey,
+        gasItems: gasItems as TransactionGasItem[],
+        securityItems: securityItems as TransactionSecurityItem[],
+        accessoryItems: accessoryItems as TransactionAccessoryItem[],
+      });
 
       await logActivity({
         userId: session.user.id,
         action: ActivityAction.B2C_TRANSACTION_CREATED,
         entityType: 'B2C_TRANSACTION',
         entityId: transaction.id,
-        details: detailsParts.join(' • '),
+        details: activity.details,
         link,
         regionId,
         metadata: {
@@ -663,8 +652,8 @@ export async function POST(request: NextRequest) {
       await notifyUserActivity({
         actorId: session.user.id,
         actorName: session.user.name || session.user.email || 'A user',
-        title: 'New B2C transaction',
-        message: `${session.user.name || session.user.email} recorded a B2C sale of Rs ${Number(finalAmount).toLocaleString()} for ${customerName} (Bill #${billSno}).${cylinderSummary ? ` Items: ${cylinderSummary}.` : ''}`,
+        title: activity.actionLabel ? `New B2C ${activity.actionLabel}` : 'New B2C transaction',
+        message: `${session.user.name || session.user.email} recorded a B2C ${activity.actionLabel || 'transaction'} of Rs ${Number(finalAmount).toLocaleString()} for ${customerName} (Bill #${billSno}).${activity.itemSummary ? ` ${activity.itemSummary}.` : ''}`,
         link,
         priority: 'MEDIUM',
         regionId,
@@ -675,7 +664,7 @@ export async function POST(request: NextRequest) {
           customerName,
           billSno,
           finalAmount: Number(finalAmount),
-          cylinderSummary: cylinderSummary || null,
+          cylinderSummary: activity.itemSummary || null,
         },
       });
 

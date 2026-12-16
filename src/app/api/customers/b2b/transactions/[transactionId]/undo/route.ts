@@ -16,7 +16,7 @@ import {
   b2bReleaseHeldCylinderData,
   prismaB2bCustomerHeldCylinderWhere,
 } from '@/lib/b2b-customer-cylinder-location';
-import { buildCylinderVariantSummary } from '@/lib/cylinder-variant-summary';
+import { formatB2bTransactionActivity } from '@/lib/transaction-activity-summary';
 import { getCylinderTypeDisplayName } from '@/lib/cylinder-utils';
 import {
   canUndoTransaction,
@@ -393,22 +393,28 @@ export async function POST(
       const customerName = transaction.customer?.name || 'Customer';
       const total = parseFloat(transaction.totalAmount.toString());
       const link = `/customers/b2b/${transaction.customerId}?tx=${transaction.id}`;
-      const cylinderSummary = buildCylinderVariantSummary(
-        (transaction.items || [])
-          .filter((it: any) => it?.cylinderType)
-          .map((it: any) => ({
-            cylinderType: it.cylinderType ?? null,
-            cylinderVariantKey: it.cylinderVariantKey ?? null,
-            quantity: Number(it.quantity || 0),
-          })),
-      );
+      const activity = formatB2bTransactionActivity({
+        transactionType: transaction.transactionType,
+        customerName,
+        billSno: transaction.billSno,
+        totalAmount: total,
+        paidAmount: transaction.paidAmount,
+        unpaidAmount: transaction.unpaidAmount,
+        discountAmount: transaction.discountAmount,
+        paymentMethod: transaction.paymentMethod,
+        notes: transaction.notes,
+        paymentReference: transaction.paymentReference,
+        items: transaction.items,
+        voided: true,
+        voidReason: reason || null,
+      });
 
       await logActivity({
         userId: session.user.id,
         action: ActivityAction.B2B_TRANSACTION_VOIDED,
         entityType: 'B2B_TRANSACTION',
         entityId: transaction.id,
-        details: `Voided B2B ${transaction.transactionType} • Customer: ${customerName} • Bill #: ${transaction.billSno} • Total: Rs ${total.toLocaleString()}${cylinderSummary ? ` • Items: ${cylinderSummary}` : ''}${reason ? ` • Reason: ${reason}` : ''}`,
+        details: activity.details,
         link,
         regionId: activityRegionId,
         metadata: {
@@ -418,15 +424,15 @@ export async function POST(
           transactionType: transaction.transactionType,
           totalAmount: total,
           reason: reason || null,
-          cylinderSummary: cylinderSummary || null,
+          cylinderSummary: activity.itemSummary || null,
         },
       });
 
       await notifyUserActivity({
         actorId: session.user.id,
         actorName: session.user.name || session.user.email || 'A user',
-        title: `B2B ${transaction.transactionType} transaction voided`,
-        message: `${session.user.name || session.user.email} voided B2B ${transaction.transactionType} of Rs ${total.toLocaleString()} for ${customerName} (Bill #${transaction.billSno}).${cylinderSummary ? ` Items: ${cylinderSummary}.` : ''}`,
+        title: `B2B ${activity.actionLabel} voided`,
+        message: `${session.user.name || session.user.email} voided B2B ${activity.actionLabel} of Rs ${total.toLocaleString()} for ${customerName} (Bill #${transaction.billSno}).${activity.itemSummary ? ` ${activity.itemSummary}.` : ''}`,
         link,
         priority: 'HIGH',
         regionId: activityRegionId,
@@ -437,7 +443,7 @@ export async function POST(
           customerName,
           billSno: transaction.billSno,
           totalAmount: total,
-          cylinderSummary: cylinderSummary || null,
+          cylinderSummary: activity.itemSummary || null,
         },
       });
 

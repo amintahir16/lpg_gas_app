@@ -126,7 +126,7 @@ function getActivityTone(action: string) {
 function humanizeAction(action: string) {
     return action
         .split('_')
-        .map((part) => part.charAt(0) + part.slice(1).toLowerCase())
+        .map((part) => (part === 'B2B' || part === 'B2C' ? part : part.charAt(0) + part.slice(1).toLowerCase()))
         .join(' ');
 }
 

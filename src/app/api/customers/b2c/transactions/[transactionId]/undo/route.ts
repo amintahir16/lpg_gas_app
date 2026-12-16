@@ -10,7 +10,7 @@ import {
 } from '@/lib/superAdminNotifier';
 import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { buildPrismaCylinderVariantWhere } from '@/lib/cylinder-variant-key';
-import { buildCylinderVariantSummary } from '@/lib/cylinder-variant-summary';
+import { formatB2cTransactionActivity } from '@/lib/transaction-activity-summary';
 import { getCylinderTypeDisplayName } from '@/lib/cylinder-utils';
 import {
   canUndoTransaction,
@@ -312,27 +312,29 @@ export async function POST(
     // ---- Post-commit side effects ----
     try {
       const customerName = transaction.customer?.name || 'B2C Customer';
-      const total = parseFloat(transaction.totalAmount.toString());
+      const total = parseFloat((transaction.finalAmount ?? transaction.totalAmount).toString());
       const link = `/customers/b2c/${transaction.customerId}?tx=${transaction.id}`;
-      const cylinderSummary = buildCylinderVariantSummary([
-        ...(transaction.gasItems || []).map((g: any) => ({
-          cylinderType: g.cylinderType ?? null,
-          cylinderVariantKey: g.cylinderVariantKey ?? null,
-          quantity: Number(g.quantity || 0),
-        })),
-        ...(transaction.securityItems || []).map((s: any) => ({
-          cylinderType: s.cylinderType ?? null,
-          cylinderVariantKey: s.cylinderVariantKey ?? null,
-          quantity: Number(s.quantity || 0),
-        })),
-      ]);
+      const activity = formatB2cTransactionActivity({
+        customerName,
+        billSno: transaction.billSno,
+        finalAmount: transaction.finalAmount,
+        totalAmount: transaction.totalAmount,
+        discountAmount: transaction.discountAmount,
+        deliveryCharges: transaction.deliveryCharges,
+        paymentMethod: transaction.paymentMethod,
+        gasItems: transaction.gasItems,
+        securityItems: transaction.securityItems,
+        accessoryItems: transaction.accessoryItems,
+        voided: true,
+        voidReason: reason || null,
+      });
 
       await logActivity({
         userId: session.user.id,
         action: ActivityAction.B2C_TRANSACTION_VOIDED,
         entityType: 'B2C_TRANSACTION',
         entityId: transaction.id,
-        details: `Voided B2C transaction • Customer: ${customerName} • Bill #: ${transaction.billSno} • Total: Rs ${total.toLocaleString()}${cylinderSummary ? ` • Items: ${cylinderSummary}` : ''}${reason ? ` • Reason: ${reason}` : ''}`,
+        details: activity.details,
         link,
         regionId: activityRegionId,
         metadata: {
@@ -341,15 +343,15 @@ export async function POST(
           billSno: transaction.billSno,
           totalAmount: total,
           reason: reason || null,
-          cylinderSummary: cylinderSummary || null,
+          cylinderSummary: activity.itemSummary || null,
         },
       });
 
       await notifyUserActivity({
         actorId: session.user.id,
         actorName: session.user.name || session.user.email || 'A user',
-        title: 'B2C transaction voided',
-        message: `${session.user.name || session.user.email} voided a B2C transaction of Rs ${total.toLocaleString()} for ${customerName} (Bill #${transaction.billSno}).${cylinderSummary ? ` Items: ${cylinderSummary}.` : ''}`,
+        title: activity.actionLabel ? `B2C ${activity.actionLabel} voided` : 'B2C transaction voided',
+        message: `${session.user.name || session.user.email} voided a B2C ${activity.actionLabel || 'transaction'} of Rs ${total.toLocaleString()} for ${customerName} (Bill #${transaction.billSno}).${activity.itemSummary ? ` ${activity.itemSummary}.` : ''}`,
         link,
         priority: 'HIGH',
         regionId: activityRegionId,
@@ -360,7 +362,7 @@ export async function POST(
           customerName,
           billSno: transaction.billSno,
           totalAmount: total,
-          cylinderSummary: cylinderSummary || null,
+          cylinderSummary: activity.itemSummary || null,
         },
       });
 
