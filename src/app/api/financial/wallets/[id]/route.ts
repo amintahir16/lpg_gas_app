@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireAdmin } from '@/lib/apiAuth';
 import { normalizePaymentMethodKey } from '@/lib/payment-methods';
+import { safeLooseGasQuery } from '@/lib/loose-gas-pricing';
 
 export async function PUT(
   request: NextRequest,
@@ -118,6 +119,7 @@ export async function DELETE(
       personalExpCount,
       salaryCount,
       movementCount,
+      looseGasCount,
     ] = await Promise.all([
       prisma.b2BTransaction.count({
         where: {
@@ -159,6 +161,16 @@ export async function DELETE(
           ],
         },
       }),
+      safeLooseGasQuery(
+        'wallets.delete.looseGasCount',
+        () =>
+          prisma.looseGasSale.count({
+            where: {
+              OR: [{ paymentMethod: code }, { paymentMethod: spaced }],
+            },
+          }),
+        0,
+      ),
     ]);
 
     const totalUsage =
@@ -168,12 +180,13 @@ export async function DELETE(
       officeExpCount +
       personalExpCount +
       salaryCount +
-      movementCount;
+      movementCount +
+      looseGasCount;
 
     if (totalUsage > 0) {
       return NextResponse.json(
         {
-          error: `Cannot delete "${wallet.name}" because it has ${totalUsage} linked transactions (B2B/B2C, vendor payments, expenses, movements). Please deactivate it instead so historical records are preserved.`,
+          error: `Cannot delete "${wallet.name}" because it has ${totalUsage} linked transactions (B2B/B2C, loose gas sales, vendor payments, expenses, movements). Please deactivate it instead so historical records are preserved.`,
           hasLinkedTransactions: true,
           totalUsage,
         },

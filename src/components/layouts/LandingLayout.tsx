@@ -21,6 +21,7 @@ export default function LandingLayout({
                      pathname?.startsWith('/vendor') ||
                      pathname?.startsWith('/customer') ||
                      pathname?.startsWith('/customers') ||
+                     pathname?.startsWith('/loose-gas') ||
                      pathname?.startsWith('/inventory') ||
                      pathname?.startsWith('/financial') ||
                      pathname?.startsWith('/vendors') ||

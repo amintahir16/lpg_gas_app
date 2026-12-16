@@ -19,6 +19,7 @@ import {
     sumBalanceDiscountRupees,
 } from '@/lib/b2b-balance-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
+import { safeLooseGasQuery } from '@/lib/loose-gas-pricing';
 
 export async function GET(request: NextRequest) {
     try {
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
         const fetchStartDate = period === 'all' ? startDate : chartRange.startDate;
         const fetchEndDate = period === 'all' ? new Date() : chartRange.endDate;
 
-        const [chartB2cGas, chartB2cAcc, chartB2bItems, chartRetentions, chartBalanceDiscounts] = await Promise.all([
+        const [chartB2cGas, chartB2cAcc, chartB2bItems, chartRetentions, chartBalanceDiscounts, chartLooseGasSales] = await Promise.all([
             prisma.b2CTransactionGasItem.findMany({
                 where: {
                     transaction: {
@@ -147,6 +148,25 @@ export async function GET(request: NextRequest) {
                 }),
                 select: { date: true, totalAmount: true },
             }),
+            safeLooseGasQuery(
+                'profit.looseGasChart',
+                () =>
+                    prisma.looseGasSale.findMany({
+                        where: {
+                            date: { gte: fetchStartDate, lte: fetchEndDate },
+                            voided: false,
+                            ...txRegionScope,
+                        },
+                        select: {
+                            date: true,
+                            quantityKg: true,
+                            totalAmount: true,
+                            totalCost: true,
+                            actualProfit: true,
+                        },
+                    }),
+                []
+            ),
         ]);
 
         const inPeriod = (d: Date | string) => {
@@ -161,6 +181,7 @@ export async function GET(request: NextRequest) {
             (h) => h.returnDate && inPeriod(h.returnDate)
         );
         const periodBalanceDiscounts = chartBalanceDiscounts.filter((t) => inPeriod(t.date));
+        const periodLooseGas = chartLooseGasSales.filter((s) => inPeriod(s.date));
         const allowanceItem = b2bBalanceDiscountLineItem(
             sumBalanceDiscountRupees(periodBalanceDiscounts),
         );
@@ -325,6 +346,24 @@ export async function GET(request: NextRequest) {
             profit: data.profit,
         }));
 
+        const looseGasKg = periodLooseGas.reduce((s, r) => s + Number(r.quantityKg || 0), 0);
+        const looseGasRevenue = periodLooseGas.reduce((s, r) => s + Number(r.totalAmount || 0), 0);
+        const looseGasCost = periodLooseGas.reduce((s, r) => s + Number(r.totalCost || 0), 0);
+        const looseGasProfit = periodLooseGas.reduce((s, r) => s + Number(r.actualProfit || 0), 0);
+        const looseGasItems =
+            looseGasKg > 0 || looseGasRevenue > 0
+                ? [
+                      {
+                          name: 'Loose Gas (Warehouse kg Sales)',
+                          type: 'LooseGas',
+                          quantity: Math.round(looseGasKg * 100) / 100,
+                          revenue: looseGasRevenue,
+                          cost: looseGasCost,
+                          profit: looseGasProfit,
+                      },
+                  ]
+                : [];
+
         const chartData = chartBuckets.map((bucket) => ({
             name: bucket.name,
             profit: 0,
@@ -394,9 +433,13 @@ export async function GET(request: NextRequest) {
             const idx = findChartBucketIndex(chartBuckets, discount.date);
             if (idx >= 0) chartData[idx].profit -= balanceDiscountProfitDeduction(discount.totalAmount);
         }
+        for (const sale of chartLooseGasSales) {
+            const idx = findChartBucketIndex(chartBuckets, sale.date);
+            if (idx >= 0) chartData[idx].profit += Number(sale.actualProfit || 0);
+        }
 
         return NextResponse.json({
-            items: [...cylinders, ...accessories, ...(allowanceItem ? [allowanceItem] : [])],
+            items: [...cylinders, ...looseGasItems, ...accessories, ...(allowanceItem ? [allowanceItem] : [])],
             chartData,
             period,
             date,

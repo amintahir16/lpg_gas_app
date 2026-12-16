@@ -8,10 +8,12 @@ import {
   buildB2bActivityRow,
   buildB2cActivityRow,
   buildB2cRetentionActivityRow,
+  buildLooseGasActivityRow,
   userDisplayName,
   type DashboardSalesActivityRow,
 } from '@/lib/dashboard-sales-activities';
 import { isOpeningDuesTransaction } from '@/lib/b2b-opening-entries';
+import { safeLooseGasQuery } from '@/lib/loose-gas-pricing';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,8 +60,8 @@ export async function GET(request: NextRequest) {
       ],
     };
 
-    // Three lean queries in parallel — no take/slice (full selected period).
-    const [b2bRows, b2cRows, retentionRows] = await Promise.all([
+    // Lean queries in parallel — no take/slice (full selected period).
+    const [b2bRows, b2cRows, retentionRows, looseGasRows] = await Promise.all([
       prisma.b2BTransaction.findMany({
         where: b2bWhere,
         orderBy: { createdAt: 'desc' },
@@ -159,10 +161,38 @@ export async function GET(request: NextRequest) {
           customer: { select: { id: true, name: true } },
         },
       }),
+      safeLooseGasQuery(
+        'sales_activities_report.looseGas',
+        () =>
+          prisma.looseGasSale.findMany({
+            where: {
+              date: { gte: startDate, lte: endDate },
+              voided: false,
+              ...(regionId ? { regionId } : {}),
+            },
+            orderBy: { createdAt: 'desc' },
+            select: {
+              id: true,
+              billSno: true,
+              createdAt: true,
+              time: true,
+              voided: true,
+              customerName: true,
+              quantityKg: true,
+              pricePerKg: true,
+              totalAmount: true,
+              createdBy: true,
+            },
+          }),
+        []
+      ),
     ]);
 
     const b2cCreatorIds = Array.from(
-      new Set(b2cRows.map((t) => t.createdBy).filter(Boolean) as string[])
+      new Set([
+        ...b2cRows.map((t) => t.createdBy),
+        ...looseGasRows.map((s) => s.createdBy),
+      ].filter(Boolean) as string[])
     );
 
     const b2cCreators =
@@ -194,6 +224,9 @@ export async function GET(request: NextRequest) {
         buildB2cActivityRow(t, b2cCreatorNameById.get(t.createdBy) || null)
       ),
       ...retentionRows.map((h) => buildB2cRetentionActivityRow(h)),
+      ...looseGasRows.map((sale) =>
+        buildLooseGasActivityRow(sale, b2cCreatorNameById.get(sale.createdBy) || null)
+      ),
     ].sort(
       (a, b) => new Date(b.time).getTime() - new Date(a.time).getTime()
     );
@@ -203,7 +236,8 @@ export async function GET(request: NextRequest) {
         (a) =>
           a.type === 'b2b_sale' ||
           a.type === 'b2c_sale' ||
-          a.type === 'b2c_retention'
+          a.type === 'b2c_retention' ||
+          a.type === 'loose_gas_sale'
       )
       .reduce((s, a) => s + a.totalAmount, 0);
 

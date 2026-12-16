@@ -29,6 +29,7 @@ import {
     ArrowsPointingInIcon,
     ChevronRightIcon,
     ChevronDownIcon,
+    FireIcon,
 } from '@heroicons/react/24/outline';
 import { StarIcon as StarIconSolid } from '@heroicons/react/24/solid';
 import { Button } from '@/components/ui/button';
@@ -81,6 +82,9 @@ const ACTIVITY_ICON_MAP: Record<string, React.ComponentType<{ className?: string
     B2B_TRANSACTION_VOIDED: ArrowUturnLeftIcon,
     B2C_TRANSACTION_CREATED: ShoppingCartIcon,
     B2C_TRANSACTION_VOIDED: ArrowUturnLeftIcon,
+    LOOSE_GAS_SALE_CREATED: FireIcon,
+    LOOSE_GAS_SALE_UPDATED: PencilSquareIcon,
+    LOOSE_GAS_SALE_VOIDED: ArrowUturnLeftIcon,
     CYLINDER_CREATED: CubeIcon,
     CYLINDER_UPDATED: CubeIcon,
     CYLINDER_DELETED: CubeIcon,

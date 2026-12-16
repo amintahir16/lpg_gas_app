@@ -27,9 +27,11 @@ import {
 import {
   b2cSalesActivityWhere,
   b2cSalesAmount,
+  buildLooseGasActivityRow,
   describeB2bSaleActivity,
   isB2bReturnOrBuybackLine,
 } from '@/lib/dashboard-sales-activities';
+import { safeLooseGasQuery } from '@/lib/loose-gas-pricing';
 import { getProductsSoldData } from '@/lib/products-sold';
 import { getCylinderReturnsData } from '@/lib/cylinder-returns';
 
@@ -222,13 +224,28 @@ export async function GET(request: NextRequest) {
       chartStartDate.getTime() < startDate.getTime() ? chartStartDate : startDate;
     const discountWindowEnd =
       chartEndDate.getTime() > endDate.getTime() ? chartEndDate : endDate;
-    const balanceDiscountRows = await prisma.b2BTransaction.findMany({
-      where: b2bBalanceDiscountWhere({
-        date: { gte: discountWindowStart, lte: discountWindowEnd },
-        ...txRegionScope,
+    const [balanceDiscountRows, looseGasWindowRows] = await Promise.all([
+      prisma.b2BTransaction.findMany({
+        where: b2bBalanceDiscountWhere({
+          date: { gte: discountWindowStart, lte: discountWindowEnd },
+          ...txRegionScope,
+        }),
+        select: { date: true, totalAmount: true },
       }),
-      select: { date: true, totalAmount: true },
-    });
+      safeLooseGasQuery(
+        'stats.looseGasWindow',
+        () =>
+          prisma.looseGasSale.findMany({
+            where: {
+              date: { gte: discountWindowStart, lte: discountWindowEnd },
+              voided: false,
+              ...txRegionScope,
+            },
+            select: { date: true, totalAmount: true, actualProfit: true },
+          }),
+        [] as Array<{ date: Date; totalAmount: unknown; actualProfit: unknown }>
+      ),
+    ]);
 
     const totalCustomers = totalB2b + totalB2c;
 
@@ -386,6 +403,14 @@ export async function GET(request: NextRequest) {
     );
     rangeRevenue -= kpiAllowance;
     rangeProfit -= balanceDiscountProfitDeduction(kpiAllowance);
+
+    looseGasWindowRows.forEach((lg) => {
+      const ms = new Date(lg.date).getTime();
+      if (ms >= kpiStartMs && ms <= kpiEndMs) {
+        rangeRevenue += Number(lg.totalAmount || 0);
+        rangeProfit += Number(lg.actualProfit || 0);
+      }
+    });
 
     // 3.5. Expenses and Vendor Balance (within date range)
     // Match Financial Management (/api/financial/summary & /expenses): filter all office expenses (RENT, DAILY, VEHICLE) by expenseDate.
@@ -557,7 +582,10 @@ export async function GET(request: NextRequest) {
         const b2bDiscount = sumBalanceDiscountRupees(
           balanceDiscountRows.filter((t) => format(new Date(t.date), 'yyyy-MM-dd') === dayKey),
         );
-        return { name: dateStr, b2b: b2bV - b2bDiscount, b2c: b2cV };
+        const looseGasV = looseGasWindowRows
+          .filter((lg) => format(new Date(lg.date), 'yyyy-MM-dd') === dayKey)
+          .reduce((s, lg) => s + Number(lg.totalAmount || 0), 0);
+        return { name: dateStr, b2b: b2bV - b2bDiscount, b2c: b2cV, looseGas: looseGasV };
       });
       
       expensesChartData = days.map(day => {
@@ -592,7 +620,10 @@ export async function GET(request: NextRequest) {
         const b2bDiscount = sumBalanceDiscountRupees(
           balanceDiscountRows.filter((t) => format(new Date(t.date), 'MMM yyyy') === monthStr),
         );
-        return { name: monthStr, b2b: b2bV - b2bDiscount, b2c: b2cV };
+        const looseGasV = looseGasWindowRows
+          .filter((lg) => format(new Date(lg.date), 'MMM yyyy') === monthStr)
+          .reduce((s, lg) => s + Number(lg.totalAmount || 0), 0);
+        return { name: monthStr, b2b: b2bV - b2bDiscount, b2c: b2cV, looseGas: looseGasV };
       });
 
       expensesChartData = months.map(m => {
@@ -613,7 +644,7 @@ export async function GET(request: NextRequest) {
 
     // 5. Recent Activities — sales & payments in the selected period
     // Slim selects: only fields used for titles/amounts (same numbers & labels).
-    const [recentB2B, recentB2C] = await Promise.all([
+    const [recentB2B, recentB2C, recentLooseGas] = await Promise.all([
       prisma.b2BTransaction.findMany({
         where: {
           date: { gte: startDate, lte: endDate },
@@ -690,10 +721,39 @@ export async function GET(request: NextRequest) {
           },
         },
       }),
+      safeLooseGasQuery(
+        'stats.recentLooseGas',
+        () =>
+          prisma.looseGasSale.findMany({
+            where: {
+              date: { gte: startDate, lte: endDate },
+              voided: false,
+              ...txRegionScope,
+            },
+            take: 25,
+            orderBy: { createdAt: 'desc' },
+            select: {
+              id: true,
+              billSno: true,
+              createdAt: true,
+              time: true,
+              voided: true,
+              customerName: true,
+              quantityKg: true,
+              pricePerKg: true,
+              totalAmount: true,
+              createdBy: true,
+            },
+          }),
+        []
+      ),
     ]);
 
     const b2cCreatorIds = Array.from(
-      new Set(recentB2C.map((t) => t.createdBy).filter(Boolean))
+      new Set([
+        ...recentB2C.map((t) => t.createdBy),
+        ...recentLooseGas.map((s) => s.createdBy),
+      ].filter(Boolean))
     );
     const b2cCreators =
       b2cCreatorIds.length > 0
@@ -1035,6 +1095,10 @@ export async function GET(request: NextRequest) {
           status: t.voided ? ('error' as const) : ('success' as const),
         };
       }),
+      ...recentLooseGas.map((sale) => ({
+        ...buildLooseGasActivityRow(sale, b2cCreatorNameById.get(sale.createdBy) || null),
+        recordedById: sale.createdBy,
+      })),
     ].filter((a) => a.title !== 'B2C Security Hold');
 
     const activities = activityRows

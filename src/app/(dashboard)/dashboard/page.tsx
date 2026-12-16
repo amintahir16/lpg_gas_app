@@ -66,7 +66,7 @@ interface RecentActivity {
   amount: number;
   status: 'success' | 'warning' | 'error';
   transactionId?: string;
-  channel?: 'b2b' | 'b2c';
+  channel?: 'b2b' | 'b2c' | 'loose_gas';
   transactionType?: string;
   totalAmount?: number;
   paidAmount?: number;
@@ -268,6 +268,7 @@ export default function DashboardPage() {
   const typeBadgeClass = (type: string) => {
     if (type === 'b2b_payment') return 'text-indigo-700 border-indigo-200 bg-indigo-50';
     if (type === 'b2b_sale') return 'text-blue-700 border-blue-200 bg-blue-50';
+    if (type === 'loose_gas_sale') return 'text-amber-700 border-amber-200 bg-amber-50';
     return 'text-green-700 border-green-200 bg-green-50';
   };
 
@@ -578,7 +579,7 @@ export default function DashboardPage() {
         {/* Revenue Trend */}
         <Card className="border shadow-sm bg-white">
           <CardHeader className="pb-2">
-            <CardTitle className="text-base font-bold text-gray-900">Revenue Trend (B2B vs B2C)</CardTitle>
+            <CardTitle className="text-base font-bold text-gray-900">Revenue Trend (B2B, B2C &amp; Loose Gas)</CardTitle>
             <CardDescription className="text-xs">{chartDescriptionForPeriod(period)}</CardDescription>
           </CardHeader>
           <CardContent>
@@ -606,7 +607,8 @@ export default function DashboardPage() {
                   />
                   <Legend iconType="circle" wrapperStyle={{ paddingTop: '8px', fontSize: '12px' }} />
                   <Bar dataKey="b2b" name="B2B Industries" stackId="a" fill="#3b82f6" radius={[0, 0, 4, 4]} />
-                  <Bar dataKey="b2c" name="B2C Homes" stackId="a" fill="#10b981" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="b2c" name="B2C Homes" stackId="a" fill="#10b981" radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="looseGas" name="Loose Gas" stackId="a" fill="#f59e0b" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -1000,7 +1002,11 @@ export default function DashboardPage() {
                                             {activity.customerName || 'Unknown'}
                                           </div>
                                           <div className="text-[10px] text-gray-500">
-                                            {activity.channel === 'b2c' ? 'B2C' : 'B2B'} customer
+                                            {activity.channel === 'loose_gas'
+                                              ? 'Walk-in (Loose Gas)'
+                                              : activity.channel === 'b2c'
+                                                ? 'B2C customer'
+                                                : 'B2B customer'}
                                           </div>
                                         </TableCell>
                                         <TableCell className="text-right font-bold text-gray-900">

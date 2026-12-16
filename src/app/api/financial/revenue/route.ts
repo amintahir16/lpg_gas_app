@@ -18,6 +18,7 @@ import {
     balanceDiscountRupees,
     sumBalanceDiscountRupees,
 } from '@/lib/b2b-balance-discount';
+import { safeLooseGasQuery } from '@/lib/loose-gas-pricing';
 
 export async function GET(request: NextRequest) {
     try {
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
         });
         const { startDate, endDate, period, month, year, date, label } = resolved;
 
-        const [b2cGasItems, b2cAccessoryItems, b2bItems, b2bPaidSales, b2bPaymentTxs, b2cPayments, b2bBalanceDiscounts] = await Promise.all([
+        const [b2cGasItems, b2cAccessoryItems, b2bItems, b2bPaidSales, b2bPaymentTxs, b2cPayments, b2bBalanceDiscounts, looseGasPeriodSales] = await Promise.all([
             prisma.b2CTransactionGasItem.findMany({
                 where: {
                     transaction: {
@@ -141,6 +142,23 @@ export async function GET(request: NextRequest) {
                 }),
                 select: { totalAmount: true },
             }),
+            safeLooseGasQuery(
+                'revenue.looseGasPeriod',
+                () =>
+                    prisma.looseGasSale.findMany({
+                        where: {
+                            date: { gte: startDate, lte: endDate },
+                            voided: false,
+                            ...txRegionScope,
+                        },
+                        select: {
+                            quantityKg: true,
+                            totalAmount: true,
+                            paymentMethod: true,
+                        },
+                    }),
+                []
+            ),
         ]);
 
         const cylinderTypes = await prisma.cylinder.findMany({
@@ -253,6 +271,20 @@ export async function GET(request: NextRequest) {
             revenue: data.revenue,
         }));
         const allowanceItem = b2bBalanceDiscountLineItem(sumBalanceDiscountRupees(b2bBalanceDiscounts));
+        const looseGasPeriodKg = looseGasPeriodSales.reduce((sum, s) => sum + Number(s.quantityKg || 0), 0);
+        const looseGasPeriodRev = looseGasPeriodSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
+        const looseGasItems =
+            looseGasPeriodKg > 0 || looseGasPeriodRev > 0
+                ? [
+                      {
+                          name: 'Loose Gas (Warehouse kg Sales)',
+                          type: 'LooseGas',
+                          rawType: 'LOOSE_GAS',
+                          quantity: Math.round(looseGasPeriodKg * 100) / 100,
+                          revenue: looseGasPeriodRev,
+                      },
+                  ]
+                : [];
 
         const b2cCollections: { method: string | null; amount: number }[] = [];
         for (const tx of b2cPayments) {
@@ -294,13 +326,17 @@ export async function GET(request: NextRequest) {
                     amount: Number(tx.paidAmount != null ? tx.paidAmount : tx.totalAmount) || 0,
                 })),
                 ...b2cCollections,
+                ...looseGasPeriodSales.map((s) => ({
+                    method: s.paymentMethod,
+                    amount: Number(s.totalAmount || 0),
+                })),
             ],
         });
 
         // One chart-range fetch + in-memory buckets (same totals as per-bucket queries)
         const chartBuckets = getFinancialChartBuckets(resolved);
         const chartRange = getFinancialChartRange(chartBuckets);
-        const [chartB2cGas, chartB2cAcc, chartB2bItems, chartRetentions, chartBalanceDiscounts] = await Promise.all([
+        const [chartB2cGas, chartB2cAcc, chartB2bItems, chartRetentions, chartBalanceDiscounts, chartLooseGasSales] = await Promise.all([
             prisma.b2CTransactionGasItem.findMany({
                 where: {
                     transaction: {
@@ -371,11 +407,25 @@ export async function GET(request: NextRequest) {
                 }),
                 select: { date: true, totalAmount: true },
             }),
+            safeLooseGasQuery(
+                'revenue.looseGasChart',
+                () =>
+                    prisma.looseGasSale.findMany({
+                        where: {
+                            date: { gte: chartRange.startDate, lte: chartRange.endDate },
+                            voided: false,
+                            ...txRegionScope,
+                        },
+                        select: { date: true, totalAmount: true },
+                    }),
+                []
+            ),
         ]);
 
         const chartData = chartBuckets.map((bucket) => ({
             name: bucket.name,
             cylinders: 0,
+            looseGas: 0,
             accessories: 0,
         }));
 
@@ -420,9 +470,13 @@ export async function GET(request: NextRequest) {
             const idx = findChartBucketIndex(chartBuckets, discount.date);
             if (idx >= 0) chartData[idx].cylinders -= balanceDiscountRupees(discount.totalAmount);
         }
+        for (const sale of chartLooseGasSales) {
+            const idx = findChartBucketIndex(chartBuckets, sale.date);
+            if (idx >= 0) chartData[idx].looseGas += Number(sale.totalAmount || 0);
+        }
 
         return NextResponse.json({
-            items: [...cylinders, ...accessories, ...(allowanceItem ? [allowanceItem] : [])],
+            items: [...cylinders, ...looseGasItems, ...accessories, ...(allowanceItem ? [allowanceItem] : [])],
             chartData,
             byPaymentMethod,
             period,

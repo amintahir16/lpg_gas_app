@@ -1273,6 +1273,7 @@ model Region {
   vendorCategoryConfigs  VendorCategoryConfig[]
   b2bTransactions        B2BTransaction[]
   b2cTransactions        B2CTransaction[]
+  looseGasSales          LooseGasSale[]
   notifications          Notification[]
   activityLogs           ActivityLog[]
 
@@ -1297,4 +1298,36 @@ model UserRegion {
   @@index([userId])
   @@index([regionId])
   @@map("user_regions")
+}
+
+model LooseGasSale {
+  id            String    @id @default(cuid())
+  billSno       String
+  date          DateTime
+  time          DateTime
+  customerName  String    @default("Walk-in Customer")
+  customerPhone String?
+  quantityKg    Decimal   @db.Decimal(10, 2)
+  pricePerKg    Decimal   @db.Decimal(10, 2)
+  totalAmount   Decimal   @db.Decimal(10, 2)
+  costPerKg     Decimal   @default(0) @db.Decimal(10, 2)
+  totalCost     Decimal   @default(0) @db.Decimal(10, 2)
+  actualProfit  Decimal   @default(0) @db.Decimal(10, 2)
+  paymentMethod String    @default("CASH")
+  notes         String?
+  createdBy     String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  voided        Boolean   @default(false)
+  voidedBy      String?
+  voidedAt      DateTime?
+  voidReason    String?
+  regionId      String?
+  region        Region?   @relation(fields: [regionId], references: [id])
+
+  @@index([regionId])
+  @@index([regionId, date])
+  @@index([date])
+  @@index([createdAt])
+  @@map("loose_gas_sales")
 }

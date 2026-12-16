@@ -6,11 +6,12 @@
 import type { Prisma } from '@prisma/client';
 import { parseCylinderVariantKey } from '@/lib/cylinder-variant-key';
 import { getCapacityFromTypeString, getCylinderTypeDisplayName } from '@/lib/cylinder-utils';
+import { formatLooseGasKg } from '@/lib/loose-gas-pricing';
 
 export type DashboardSalesActivityRow = {
   id: string;
   transactionId: string;
-  channel: 'b2b' | 'b2c';
+  channel: 'b2b' | 'b2c' | 'loose_gas';
   transactionType: string;
   type: string;
   title: string;
@@ -438,14 +439,61 @@ export function buildB2cActivityRow(
   };
 }
 
+export function buildLooseGasActivityRow(
+  sale: {
+    id: string;
+    billSno: string;
+    createdAt: Date;
+    time?: Date | null;
+    voided?: boolean | null;
+    customerName?: string | null;
+    quantityKg: MoneyLike;
+    pricePerKg: MoneyLike;
+    totalAmount: MoneyLike;
+  },
+  recordedByName?: string | null
+): DashboardSalesActivityRow {
+  const customer = sale.customerName?.trim() || 'Walk-in Customer';
+  const qtyKg = Number(sale.quantityKg || 0);
+  const rate = Number(sale.pricePerKg || 0);
+  const totalAmount = Number(sale.totalAmount || 0);
+
+  return {
+    id: `loose-gas-${sale.id}`,
+    transactionId: sale.id,
+    channel: 'loose_gas',
+    transactionType: 'SALE',
+    type: 'loose_gas_sale',
+    title: 'Loose Gas Sale',
+    description: `${formatLooseGasKg(qtyKg)}kg loose gas @ Rs ${Math.round(rate).toLocaleString()}/kg — ${customer}`,
+    time: sale.createdAt.toISOString(),
+    transactionTime: sale.time?.toISOString(),
+    amount: totalAmount,
+    totalAmount,
+    paidAmount: totalAmount,
+    unpaidAmount: 0,
+    paymentStatus: 'FULLY_PAID',
+    customerId: 'loose-gas',
+    customerName: customer,
+    billSno: sale.billSno,
+    recordedBy: recordedByName || null,
+    status: sale.voided ? 'error' : 'success',
+  };
+}
+
 /** Revenue rows that should drive Sales Total / Paid / Unpaid (excludes payment rows). */
 export function isRevenueSalesActivity(a: {
   type?: string | null;
   title?: string | null;
 }): boolean {
-  if (a.type === 'b2b_sale' || a.type === 'b2c_sale' || a.type === 'b2c_retention') {
+  if (
+    a.type === 'b2b_sale' ||
+    a.type === 'b2c_sale' ||
+    a.type === 'b2c_retention' ||
+    a.type === 'loose_gas_sale'
+  ) {
     return true;
   }
   const title = a.title || '';
-  return title === 'B2B Sale' || title.startsWith('B2C');
+  return title === 'B2B Sale' || title.startsWith('B2C') || title === 'Loose Gas Sale';
 }

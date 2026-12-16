@@ -69,10 +69,15 @@ export default function ProfitPage() {
     const totalRevenue = items.reduce((s, i) => s + i.revenue, 0);
     const totalCost = items.reduce((s, i) => s + i.cost, 0);
     const totalProfit = items.reduce((s, i) => s + i.profit, 0);
-    const totalQty = items.reduce((s, i) => s + i.quantity, 0);
+    const totalQty = items.reduce((s, i) => s + (i.type === 'LooseGas' ? 0 : i.quantity), 0);
     const cylinders = items.filter(i => i.type === 'Cylinder');
+    const looseGas = items.filter(i => i.type === 'LooseGas');
     const accessories = items.filter(i => i.type === 'Accessory');
     const discounts = items.filter(i => i.type === 'Discount');
+    const formatKg = (kg: number) => {
+        const rounded = Math.round(Number(kg || 0) * 100) / 100;
+        return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+    };
     const displayLabel = periodLabel || resolvedLabel;
 
     return (
@@ -160,6 +165,23 @@ export default function ProfitPage() {
                                                     <TableCell className="text-right font-medium text-gray-700">{formatCurrency(item.revenue)}</TableCell>
                                                     <TableCell className="text-right font-medium text-rose-600">{formatCurrency(item.cost)}</TableCell>
                                                     <TableCell className="text-right font-bold text-violet-700">{formatCurrency(item.profit)}</TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </>
+                                    )}
+                                    {looseGas.length > 0 && (
+                                        <>
+                                            <TableRow className="bg-amber-50/50 hover:bg-amber-50/50">
+                                                <TableCell colSpan={6} className="font-bold text-amber-800 text-xs uppercase tracking-wider py-2">Loose Gas (kg)</TableCell>
+                                            </TableRow>
+                                            {looseGas.map((item, idx) => (
+                                                <TableRow key={`lg-${idx}`}>
+                                                    <TableCell className="font-medium text-gray-900">{item.name}</TableCell>
+                                                    <TableCell><Badge variant="outline" className="text-amber-700 border-amber-200 bg-amber-50">Loose Gas</Badge></TableCell>
+                                                    <TableCell className="text-right font-semibold">{formatKg(item.quantity)} kg</TableCell>
+                                                    <TableCell className="text-right font-medium text-gray-700">{formatCurrency(item.revenue)}</TableCell>
+                                                    <TableCell className="text-right font-medium text-rose-600">{formatCurrency(item.cost)}</TableCell>
+                                                    <TableCell className="text-right font-bold text-amber-700">{formatCurrency(item.profit)}</TableCell>
                                                 </TableRow>
                                             ))}
                                         </>

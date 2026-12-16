@@ -25,6 +25,7 @@ import {
   isOwnerDrawingNote,
   stripEquityTag,
 } from '@/lib/equity-calc';
+import { formatLooseGasKg } from '@/lib/loose-gas-pricing';
 
 function matchesMethod(raw: string | null | undefined, method: string): boolean {
   if (!raw || !method) return false;
@@ -93,6 +94,7 @@ export async function buildBankLedgerEntries(
     b2bPaidSales,
     b2bPayments,
     b2cTxs,
+    looseGasSales,
     vendorPayments,
     officeExpenses,
     personalExpenses,
@@ -212,6 +214,35 @@ export async function buildBankLedgerEntries(
       },
       orderBy: { date: 'desc' },
     }),
+    safeLedgerQuery(
+      'loose_gas_sales.entries',
+      () =>
+        prisma.looseGasSale.findMany({
+          where: {
+            date: { gte: startDate, lte: endDate },
+            voided: false,
+            ...stringPaymentMethodWhere('paymentMethod', method),
+            ...txRegionScope,
+          },
+          select: {
+            id: true,
+            billSno: true,
+            date: true,
+            time: true,
+            customerName: true,
+            quantityKg: true,
+            pricePerKg: true,
+            totalAmount: true,
+            paymentMethod: true,
+            notes: true,
+            createdBy: true,
+            regionId: true,
+            region: { select: { id: true, name: true } },
+          },
+          orderBy: { date: 'desc' },
+        }),
+      []
+    ),
     prisma.vendorPayment.findMany({
       where: {
         paymentDate: { gte: startDate, lte: endDate },
@@ -360,6 +391,9 @@ export async function buildBankLedgerEntries(
   const creatorIds = new Set<string>();
   for (const tx of b2cTxs) {
     if (tx.createdBy) creatorIds.add(tx.createdBy);
+  }
+  for (const sale of looseGasSales) {
+    if (sale.createdBy) creatorIds.add(sale.createdBy);
   }
   for (const expense of officeExpenses) {
     if (expense.createdBy) creatorIds.add(expense.createdBy);
@@ -618,6 +652,31 @@ export async function buildBankLedgerEntries(
         });
       }
     }
+  }
+
+  for (const sale of looseGasSales) {
+    if (!matchesMethod(sale.paymentMethod, method)) continue;
+    const amount = Number(sale.totalAmount || 0);
+    if (!amount) continue;
+    const when = coalesceEventDate(sale.time, sale.date);
+    const parts = formatLedgerDateParts(when);
+    entries.push({
+      id: `loose-gas-${sale.id}`,
+      source: 'LOOSE_GAS_SALE',
+      sourceLabel: BANK_LEDGER_SOURCE_LABELS.LOOSE_GAS_SALE,
+      direction: 'IN',
+      amount,
+      ...parts,
+      partyName: sale.customerName || 'Walk-in Customer',
+      partyType: 'Walk-in Customer',
+      recordedBy: userNameById.get(sale.createdBy) || null,
+      regionId: sale.regionId || null,
+      regionName: sale.region?.name || null,
+      details: `${formatLooseGasKg(Number(sale.quantityKg))}kg loose gas @ Rs ${Number(sale.pricePerKg).toLocaleString()}/kg`,
+      reference: sale.billSno ? `Bill #${sale.billSno}` : null,
+      notes: sale.notes,
+      typeDetail: 'Loose gas sale (kg)',
+    });
   }
 
   for (const payment of vendorPayments) {
@@ -898,6 +957,7 @@ export async function getAllWalletsOpeningNets(params: {
     b2bPaymentFallback,
     b2cPayments,
     b2cReturns,
+    looseGasSalesOpening,
     vendorPayments,
     officeExpensesByMethod,
     personalExpensesByMethod,
@@ -994,6 +1054,20 @@ export async function getAllWalletsOpeningNets(params: {
         `,
       []
     ),
+    safeLedgerQuery(
+      'loose_gas_sales.opening',
+      () =>
+        prisma.looseGasSale.groupBy({
+          by: ['paymentMethod'],
+          where: {
+            date: dateFilter,
+            voided: false,
+            ...txRegionScope,
+          },
+          _sum: { totalAmount: true },
+        }),
+      []
+    ),
     prisma.vendorPayment.groupBy({
       by: ['method'],
       where: {
@@ -1087,6 +1161,10 @@ export async function getAllWalletsOpeningNets(params: {
         method: row.method,
         amount: Number(row.amount || 0),
       })),
+      ...looseGasSalesOpening.map((row) => ({
+        method: row.paymentMethod,
+        amount: Number(row._sum?.totalAmount || 0),
+      })),
       ...movementCollections,
     ],
     deductions: [
@@ -1163,6 +1241,7 @@ export async function sumBankLedgerInOut(params: {
     b2bPaymentsFallback,
     b2cIn,
     b2cOut,
+    looseGasIn,
     vendorOut,
     expenseOut,
     personalExpenseOut,
@@ -1283,6 +1362,20 @@ export async function sumBankLedgerInOut(params: {
             AND UPPER(REPLACE(TRIM(t."paymentMethod"), ' ', '_')) = ${normMethod}
             AND (${regionId ?? null}::text IS NULL OR t."regionId" = ${regionId ?? null})
         `,
+    safeLedgerQuery(
+      'loose_gas_sales.sumIn',
+      () =>
+        prisma.looseGasSale.aggregate({
+          where: {
+            date: dateFilter,
+            voided: false,
+            ...methodText,
+            ...txRegionScope,
+          },
+          _sum: { totalAmount: true },
+        }),
+      { _sum: { totalAmount: null } }
+    ),
     prisma.vendorPayment.aggregate({
       where: {
         paymentDate: dateFilter,
@@ -1385,6 +1478,7 @@ export async function sumBankLedgerInOut(params: {
     decimalSum(b2bPaymentsWithPaid._sum.paidAmount) +
     decimalSum(b2bPaymentsFallback._sum.totalAmount) +
     decimalSum(b2cIn[0]?.amount) +
+    decimalSum(looseGasIn._sum.totalAmount) +
     decimalSum(depositsIn._sum.amount) +
     decimalSum(transfersIn._sum.amount);
 

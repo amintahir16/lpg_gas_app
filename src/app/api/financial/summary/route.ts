@@ -16,6 +16,7 @@ import {
 } from '@/lib/b2b-balance-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
 import { getAllWalletsOpeningNets } from '@/lib/bank-ledger-query';
+import { safeLooseGasQuery } from '@/lib/loose-gas-pricing';
 
 export async function GET(request: NextRequest) {
     try {
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
         const { startDate, endDate, period, month, year, date, label } = resolved;
 
         // 1. Revenue + B2B items (single fetch used for revenue AND gross profit)
-        const [b2cGasRev, b2cAccRev, b2cDeliveryRev, b2bItems, b2cSecurityRetentionSum, b2cProfit, b2bBalanceDiscounts] =
+        const [b2cGasRev, b2cAccRev, b2cDeliveryRev, b2bItems, b2cSecurityRetentionSum, b2cProfit, b2bBalanceDiscounts, looseGasSummaryAgg] =
             await Promise.all([
                 prisma.b2CTransactionGasItem.aggregate({
                     where: {
@@ -121,6 +122,19 @@ export async function GET(request: NextRequest) {
                     }),
                     select: { totalAmount: true },
                 }),
+                safeLooseGasQuery(
+                    'summary.looseGasAgg',
+                    () =>
+                        prisma.looseGasSale.aggregate({
+                            where: {
+                                date: { gte: startDate, lte: endDate },
+                                voided: false,
+                                ...txRegionScope,
+                            },
+                            _sum: { totalAmount: true, actualProfit: true },
+                        }),
+                    { _sum: { totalAmount: null, actualProfit: null } }
+                ),
             ]);
 
         const b2cSalesRevenue =
@@ -143,7 +157,10 @@ export async function GET(request: NextRequest) {
 
         const b2bAllowance = sumBalanceDiscountRupees(b2bBalanceDiscounts);
         const b2cSecurityRetention = Number(b2cSecurityRetentionSum._sum.returnDeduction || 0);
-        const totalRevenue = b2cSalesRevenue + b2bSalesRevenue - b2bAllowance + b2cSecurityRetention;
+        const looseGasRevenue = Number(looseGasSummaryAgg._sum.totalAmount || 0);
+        const looseGasGrossProfit = Number(looseGasSummaryAgg._sum.actualProfit || 0);
+        const totalRevenue =
+            b2cSalesRevenue + b2bSalesRevenue - b2bAllowance + b2cSecurityRetention + looseGasRevenue;
 
         // 2. Expenses (office + personal)
         const [officeExpensesSum, personalExpensesSum] = await Promise.all([
@@ -209,7 +226,8 @@ export async function GET(request: NextRequest) {
 
         const totalProfit =
             Number(b2cProfit._sum.actualProfit || 0) +
-            b2bGrossProfit -
+            b2bGrossProfit +
+            looseGasGrossProfit -
             balanceDiscountProfitDeduction(b2bAllowance);
 
         // 4. Salaries
@@ -235,6 +253,7 @@ export async function GET(request: NextRequest) {
             b2bPaidSales,
             b2bPaymentTxs,
             b2cPayments,
+            looseGasByMethod,
             vendorPayments,
             officeExpensesByMethod,
             personalExpensesByMethod,
@@ -283,6 +302,20 @@ export async function GET(request: NextRequest) {
                     securityItems: { select: { totalPrice: true, isReturn: true } },
                 },
             }),
+            safeLooseGasQuery(
+                'summary.looseGasByMethod',
+                () =>
+                    prisma.looseGasSale.groupBy({
+                        by: ['paymentMethod'],
+                        where: {
+                            date: { gte: startDate, lte: endDate },
+                            voided: false,
+                            ...txRegionScope,
+                        },
+                        _sum: { totalAmount: true },
+                    }),
+                []
+            ),
             prisma.vendorPayment.groupBy({
                 by: ['method'],
                 where: {
@@ -406,6 +439,10 @@ export async function GET(request: NextRequest) {
                     amount: Number(tx.paidAmount != null ? tx.paidAmount : tx.totalAmount) || 0,
                 })),
                 ...b2cCollections,
+                ...looseGasByMethod.map((row) => ({
+                    method: row.paymentMethod,
+                    amount: Number(row._sum.totalAmount || 0),
+                })),
                 ...movementCollections,
             ],
             deductions: [

@@ -23,6 +23,7 @@ import {
   ShoppingBagIcon,
   GlobeAltIcon,
   BuildingLibraryIcon,
+  FireIcon,
 } from '@heroicons/react/24/outline';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -44,31 +45,33 @@ interface NavigationItem {
 
 const superAdminNavigation: NavigationItem[] = [
   { name: 'Dashboard', href: '/dashboard', icon: HomeIcon, roles: ['SUPER_ADMIN'] },
-  { name: 'Regions', href: '/admin/regions', icon: BuildingOffice2Icon, roles: ['SUPER_ADMIN'] },
-  { name: 'Team Management', href: '/admin/team', icon: UserGroupIcon, roles: ['SUPER_ADMIN'] },
   { name: 'Customers', href: '/customers', icon: UsersIcon, roles: ['SUPER_ADMIN'] },
-  { name: 'Inventory', href: '/inventory', icon: CubeIcon, roles: ['SUPER_ADMIN'] },
-  { name: 'Financial', href: '/financial', icon: CurrencyDollarIcon, roles: ['SUPER_ADMIN'] },
   { name: 'Vendors', href: '/vendors', icon: BuildingOfficeIcon, roles: ['SUPER_ADMIN'] },
+  { name: 'Inventory', href: '/inventory', icon: CubeIcon, roles: ['SUPER_ADMIN'] },
+  { name: 'Loose Gas Sales', href: '/loose-gas', icon: FireIcon, roles: ['SUPER_ADMIN'] },
+  { name: 'Financial', href: '/financial', icon: CurrencyDollarIcon, roles: ['SUPER_ADMIN'] },
+  { name: 'Team Management', href: '/admin/team', icon: UserGroupIcon, roles: ['SUPER_ADMIN'] },
+  { name: 'Regions', href: '/admin/regions', icon: BuildingOffice2Icon, roles: ['SUPER_ADMIN'] },
+  { name: 'Reports', href: '/reports', icon: ChartBarIcon, roles: ['SUPER_ADMIN'] },
   { name: 'Website Inquiries', href: '/admin/website-inquiries', icon: EnvelopeIcon, roles: ['SUPER_ADMIN'] },
   { name: 'Shop Catalogue', href: '/admin/shop-items', icon: ShoppingBagIcon, roles: ['SUPER_ADMIN'] },
   { name: 'Public Site & Contact', href: '/admin/site-settings', icon: GlobeAltIcon, roles: ['SUPER_ADMIN'] },
-  { name: 'Reports', href: '/reports', icon: ChartBarIcon, roles: ['SUPER_ADMIN'] },
   { name: 'Settings', href: '/settings', icon: CogIcon, roles: ['SUPER_ADMIN'] },
 ];
 
 const adminNavigation: NavigationItem[] = [
   { name: 'Dashboard', href: '/dashboard', icon: HomeIcon, roles: ['ADMIN'] },
   { name: 'Customers', href: '/customers', icon: UsersIcon, roles: ['ADMIN'] },
-  { name: 'Inventory', href: '/inventory', icon: CubeIcon, roles: ['ADMIN'] },
   { name: 'Vendors', href: '/vendors', icon: BuildingOfficeIcon, roles: ['ADMIN'] },
+  { name: 'Inventory', href: '/inventory', icon: CubeIcon, roles: ['ADMIN'] },
+  { name: 'Loose Gas Sales', href: '/loose-gas', icon: FireIcon, roles: ['ADMIN'] },
   { name: 'Expenses', href: '/financial/expenses', icon: CurrencyDollarIcon, roles: ['ADMIN'] },
   { name: 'Salaries', href: '/financial/salaries', icon: UserGroupIcon, roles: ['ADMIN'] },
   { name: 'Wallets & Bank Accounts', href: '/financial/wallets', icon: BuildingLibraryIcon, roles: ['ADMIN'] },
+  { name: 'Reports', href: '/reports', icon: ChartBarIcon, roles: ['ADMIN'] },
   { name: 'Website Inquiries', href: '/admin/website-inquiries', icon: EnvelopeIcon, roles: ['ADMIN'] },
   { name: 'Shop Catalogue', href: '/admin/shop-items', icon: ShoppingBagIcon, roles: ['ADMIN'] },
   { name: 'Public Site & Contact', href: '/admin/site-settings', icon: GlobeAltIcon, roles: ['ADMIN'] },
-  { name: 'Reports', href: '/reports', icon: ChartBarIcon, roles: ['ADMIN'] },
   { name: 'Settings', href: '/settings', icon: CogIcon, roles: ['ADMIN'] },
 ];
 

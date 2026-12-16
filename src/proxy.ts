@@ -34,6 +34,7 @@ const routePermissions = {
     admin: [
         '/dashboard',
         '/customers',
+        '/loose-gas',
         '/inventory',
         '/vendors',
         '/reports',

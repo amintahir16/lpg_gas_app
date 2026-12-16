@@ -10,6 +10,7 @@ export type BankLedgerSource =
   | 'B2B_SALE'
   | 'B2B_PAYMENT'
   | 'B2C_SALE'
+  | 'LOOSE_GAS_SALE'
   | 'B2C_DEPOSIT'
   | 'B2C_RETURN'
   | 'VENDOR_PAYMENT'
@@ -36,7 +37,7 @@ export interface BankLedgerEntry {
   timeLabel: string;
   /** Customer / vendor / office / vehicle / bank / employee */
   partyName: string;
-  partyType: 'B2B Customer' | 'B2C Customer' | 'Vendor' | 'Office' | 'Vehicle' | 'Personal' | 'Bank' | 'Employee';
+  partyType: 'B2B Customer' | 'B2C Customer' | 'Walk-in Customer' | 'Vendor' | 'Office' | 'Vehicle' | 'Personal' | 'Bank' | 'Employee';
   /** Staff who recorded the entry */
   recordedBy: string | null;
   /** Region / branch where the event took place */
@@ -53,6 +54,7 @@ export const BANK_LEDGER_SOURCE_LABELS: Record<BankLedgerSource, string> = {
   B2B_SALE: 'B2B Sale Payment',
   B2B_PAYMENT: 'B2B Payment',
   B2C_SALE: 'B2C Sale',
+  LOOSE_GAS_SALE: 'Loose Gas Sale',
   B2C_DEPOSIT: 'B2C Security Deposit',
   B2C_RETURN: 'B2C Return',
   VENDOR_PAYMENT: 'Vendor Payment',

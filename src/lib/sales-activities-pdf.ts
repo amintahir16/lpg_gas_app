@@ -88,7 +88,8 @@ export function buildSalesActivitiesPdf(input: SalesActivitiesPdfInput): Blob {
   // must not inflate Sales Total / footer (avoids sale+payment double-count).
   const isRevenueRow = (a: SalesActivityPdfRow) =>
     a.title === 'B2B Sale' ||
-    a.title.startsWith('B2C');
+    a.title.startsWith('B2C') ||
+    a.title === 'Loose Gas Sale';
   const revenueRows = input.activities.filter(isRevenueRow);
   const totalSales = revenueRows.reduce((s, a) => s + a.totalAmount, 0);
   const totalPaidOnSales = revenueRows.reduce((s, a) => s + a.paidAmount, 0);

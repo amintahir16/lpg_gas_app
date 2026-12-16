@@ -76,11 +76,16 @@ export default function RevenuePage() {
 
     const formatCurrency = (amount: number) =>
         new Intl.NumberFormat('en-PK', { style: 'currency', currency: 'PKR', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(amount);
-    const totalQty = items.reduce((s, i) => s + i.quantity, 0);
+    const totalQty = items.reduce((s, i) => s + (i.type === 'LooseGas' ? 0 : i.quantity), 0);
     const totalRevenue = items.reduce((s, i) => s + i.revenue, 0);
     const cylinders = items.filter(i => i.type === 'Cylinder');
+    const looseGas = items.filter(i => i.type === 'LooseGas');
     const accessories = items.filter(i => i.type === 'Accessory');
     const discounts = items.filter(i => i.type === 'Discount');
+    const formatKg = (kg: number) => {
+        const rounded = Math.round(Number(kg || 0) * 100) / 100;
+        return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+    };
     const displayLabel = periodLabel || resolvedLabel;
 
     return (
@@ -109,7 +114,7 @@ export default function RevenuePage() {
                 />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <Card className="border-0 shadow-sm bg-gradient-to-br from-emerald-500 to-emerald-600">
                     <CardContent className="p-4">
                         <p className="text-sm font-medium text-emerald-100">Total Revenue</p>
@@ -120,6 +125,12 @@ export default function RevenuePage() {
                     <CardContent className="p-4">
                         <p className="text-sm font-medium text-blue-100">Gas Cylinders Revenue</p>
                         <p className="text-2xl font-bold text-white">{formatCurrency(cylinders.reduce((s, i) => s + i.revenue, 0))}</p>
+                    </CardContent>
+                </Card>
+                <Card className="border-0 shadow-sm bg-gradient-to-br from-amber-500 to-amber-600">
+                    <CardContent className="p-4">
+                        <p className="text-sm font-medium text-amber-100">Loose Gas Revenue</p>
+                        <p className="text-2xl font-bold text-white">{formatCurrency(looseGas.reduce((s, i) => s + i.revenue, 0))}</p>
                     </CardContent>
                 </Card>
                 <Card className="border-0 shadow-sm bg-gradient-to-br from-purple-500 to-purple-600">
@@ -173,6 +184,21 @@ export default function RevenuePage() {
                                             ))}
                                         </>
                                     )}
+                                    {looseGas.length > 0 && (
+                                        <>
+                                            <TableRow className="bg-amber-50/50 hover:bg-amber-50/50">
+                                                <TableCell colSpan={4} className="font-bold text-amber-800 text-xs uppercase tracking-wider py-2">Loose Gas (kg)</TableCell>
+                                            </TableRow>
+                                            {looseGas.map((item, idx) => (
+                                                <TableRow key={`lg-${idx}`}>
+                                                    <TableCell className="font-medium text-gray-900">{item.name}</TableCell>
+                                                    <TableCell><Badge variant="outline" className="text-amber-700 border-amber-200 bg-amber-50">Loose Gas</Badge></TableCell>
+                                                    <TableCell className="text-right font-semibold">{formatKg(item.quantity)} kg</TableCell>
+                                                    <TableCell className="text-right font-bold text-amber-700">{formatCurrency(item.revenue)}</TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </>
+                                    )}
                                     {accessories.length > 0 && (
                                         <>
                                             <TableRow className="bg-purple-50/50 hover:bg-purple-50/50">
@@ -221,7 +247,7 @@ export default function RevenuePage() {
                     <CardHeader>
                         <CardTitle className="text-base font-bold">Revenue Trend</CardTitle>
                         <CardDescription className="text-xs">
-                            {chartDescriptionForPeriod(period)} — Cylinders vs Accessories
+                            {chartDescriptionForPeriod(period)} — Cylinders, Loose Gas vs Accessories
                         </CardDescription>
                     </CardHeader>
                     <CardContent>
@@ -234,6 +260,7 @@ export default function RevenuePage() {
                                     <Tooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} formatter={(value: number) => formatCurrency(value)} />
                                     <Legend iconType="circle" />
                                     <Bar dataKey="cylinders" name="Cylinders" stackId="a" fill="#10b981" radius={[0, 0, 4, 4]} />
+                                    <Bar dataKey="looseGas" name="Loose Gas" stackId="a" fill="#f59e0b" radius={[0, 0, 0, 0]} />
                                     <Bar dataKey="accessories" name="Accessories" stackId="a" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
                                 </BarChart>
                             </ResponsiveContainer>
