@@ -115,7 +115,7 @@ export function buildSalesActivitiesPdf(input: SalesActivitiesPdfInput): Blob {
   doc.setFontSize(7);
   doc.setTextColor(100);
   doc.text(
-    'Paid/Unpaid on sales include later B2B direct payments applied oldest-first. Payment rows are cash-in only (not added to Sales Total).',
+    'Paid/Unpaid reflects each sale\'s recorded payment status. Direct payment rows are cash-in only (not added to Sales Total).',
     pageWidth / 2,
     y,
     { align: 'center' }
@@ -151,32 +151,32 @@ export function buildSalesActivitiesPdf(input: SalesActivitiesPdfInput): Blob {
     body:
       input.activities.length > 0
         ? input.activities.map((a) => [
-            a.title,
-            a.customerName,
-            a.billSno || '—',
-            formatRs(a.totalAmount),
-            formatRs(a.paidAmount),
-            formatRs(a.unpaidAmount),
-            statusLabel(a.paymentStatus),
-            a.recordedBy || '—',
-            formatWhen(a.time),
-            a.description || '—',
-          ])
+          a.title,
+          a.customerName,
+          a.billSno || '—',
+          formatRs(a.totalAmount),
+          formatRs(a.paidAmount),
+          formatRs(a.unpaidAmount),
+          statusLabel(a.paymentStatus),
+          a.recordedBy || '—',
+          formatWhen(a.time),
+          a.description || '—',
+        ])
         : [['—', '—', '—', '—', '—', '—', '—', '—', '—', 'No activities']],
     foot:
       input.activities.length > 0
         ? [[
-            'Sales total',
-            '',
-            '',
-            formatRs(columnTotal.total),
-            formatRs(columnTotal.paid),
-            formatRs(columnTotal.unpaid),
-            '',
-            '',
-            '',
-            '',
-          ]]
+          'Sales total',
+          '',
+          '',
+          formatRs(columnTotal.total),
+          formatRs(columnTotal.paid),
+          formatRs(columnTotal.unpaid),
+          '',
+          '',
+          '',
+          '',
+        ]]
         : undefined,
     styles: { fontSize: 7, cellPadding: 1.5, overflow: 'linebreak' },
     headStyles: {

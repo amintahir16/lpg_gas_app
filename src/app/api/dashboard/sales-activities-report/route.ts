@@ -5,7 +5,6 @@ import { getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { requireAdmin } from '@/lib/apiAuth';
 import { resolveFinancialPeriod } from '@/lib/financial-period';
 import {
-  allocateB2bPaymentsOntoSales,
   buildB2bActivityRow,
   buildB2cActivityRow,
   buildB2cRetentionActivityRow,
@@ -189,15 +188,13 @@ export async function GET(request: NextRequest) {
       (t) => t.transactionType === 'PAYMENT' || !isOpeningDuesTransaction(t)
     );
 
-    const activities: DashboardSalesActivityRow[] = allocateB2bPaymentsOntoSales(
-      [
-        ...b2bSalesAndPayments.map((t) => buildB2bActivityRow(t)),
-        ...b2cRows.map((t) =>
-          buildB2cActivityRow(t, b2cCreatorNameById.get(t.createdBy) || null)
-        ),
-        ...retentionRows.map((h) => buildB2cRetentionActivityRow(h)),
-      ]
-    ).sort(
+    const activities: DashboardSalesActivityRow[] = [
+      ...b2bSalesAndPayments.map((t) => buildB2bActivityRow(t)),
+      ...b2cRows.map((t) =>
+        buildB2cActivityRow(t, b2cCreatorNameById.get(t.createdBy) || null)
+      ),
+      ...retentionRows.map((h) => buildB2cRetentionActivityRow(h)),
+    ].sort(
       (a, b) => new Date(b.time).getTime() - new Date(a.time).getTime()
     );
 

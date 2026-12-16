@@ -920,8 +920,7 @@ export default function DashboardPage() {
                                 Recent Sales Activities
                               </CardTitle>
                               <CardDescription className="text-xs">
-                                Sales &amp; payments in {stats.label || periodLabel}. Direct
-                                payments are applied to open sales below.
+                                Sales &amp; payments in {stats.label || periodLabel}.
                               </CardDescription>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">

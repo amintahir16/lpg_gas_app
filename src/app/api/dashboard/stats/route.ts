@@ -25,12 +25,10 @@ import {
   sumBalanceDiscountRupees,
 } from '@/lib/b2b-balance-discount';
 import {
-  allocateB2bPaymentsOntoSales,
   b2cSalesActivityWhere,
   b2cSalesAmount,
   describeB2bSaleActivity,
   isB2bReturnOrBuybackLine,
-  type DashboardSalesActivityRow,
 } from '@/lib/dashboard-sales-activities';
 import { getProductsSoldData } from '@/lib/products-sold';
 import { getCylinderReturnsData } from '@/lib/cylinder-returns';
@@ -844,7 +842,7 @@ export async function GET(request: NextRequest) {
         case 'PAYMENT':
           return {
             title: 'B2B Payment',
-            description: `Direct payment from ${customer} (applied to open sales)`,
+            description: `Direct payment from ${customer}`,
           };
         case 'BUYBACK': {
           // Buyback is gas-by-the-kg, not by cylinder count.
@@ -1039,23 +1037,7 @@ export async function GET(request: NextRequest) {
       }),
     ].filter((a) => a.title !== 'B2C Security Hold');
 
-    // Apply direct B2B payments onto open sales for display (FIFO) — does not change DB.
-    const allocated = allocateB2bPaymentsOntoSales(
-      activityRows as DashboardSalesActivityRow[]
-    );
-    const paidById = new Map(allocated.map((a) => [a.id, a]));
     const activities = activityRows
-      .map((row) => {
-        const updated = paidById.get(row.id);
-        if (!updated) return row;
-        return {
-          ...row,
-          paidAmount: updated.paidAmount,
-          unpaidAmount: updated.unpaidAmount,
-          paymentStatus: updated.paymentStatus,
-          amount: updated.amount,
-        };
-      })
       .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
       .slice(0, 25);
 

@@ -267,17 +267,15 @@ export function buildB2bActivityRow(t: {
 
   if (t.transactionType === 'PAYMENT') {
     title = 'B2B Payment';
-    description = `Direct payment from ${customer} (applied to open sales)`;
+    description = `Direct payment from ${customer}`;
   } else if (t.transactionType === 'SALE') {
     title = 'B2B Sale';
     description = describeB2bSaleActivity(items, customer);
   }
 
   const isPayment = t.transactionType === 'PAYMENT';
-  // Sales: line-item revenue (matches dashboard). Payments: cash received amount.
-  const totalAmount = isPayment
-    ? Number(t.totalAmount || 0)
-    : b2bSaleRevenueFromItems(items) || Number(t.totalAmount || 0);
+  // Stored bill totalAmount (net after bill discount / unified buyback credit) — matches dashboard & customer ledger.
+  const totalAmount = Number(t.totalAmount || 0);
   const paidAmount = isPayment
     ? totalAmount
     : Number(t.paidAmount != null ? t.paidAmount : 0);
@@ -450,97 +448,4 @@ export function isRevenueSalesActivity(a: {
   }
   const title = a.title || '';
   return title === 'B2B Sale' || title.startsWith('B2C');
-}
-
-/**
- * Display-only: apply B2B direct PAYMENT rows onto open B2B SALE unpaid balances
- * in chronological order per customer (does not change DB / transaction flow).
- *
- * Why: payments reduce ledger balance but leave the original sale's paid/unpaid
- * snapshot unchanged — which makes Recent Sales Activity look "still unpaid".
- */
-export function allocateB2bPaymentsOntoSales(
-  activities: DashboardSalesActivityRow[]
-): DashboardSalesActivityRow[] {
-  const rows = activities.map((a) => ({ ...a }));
-
-  // Pool all direct B2B payments and overpayment excesses from B2B sales
-  const creditByCustomer = new Map<string, number>();
-  for (const row of rows) {
-    if (row.channel !== 'b2b' || !row.customerId) {
-      continue;
-    }
-    if (row.type === 'b2b_payment') {
-      const credit = Math.max(0, Number(row.totalAmount) || 0);
-      creditByCustomer.set(
-        row.customerId,
-        (creditByCustomer.get(row.customerId) || 0) + credit
-      );
-    } else if (row.type === 'b2b_sale') {
-      const total = Math.max(0, Number(row.totalAmount) || 0);
-      const rawPaid = Math.max(0, Number(row.paidAmount) || 0);
-      if (rawPaid > total) {
-        const excess = rawPaid - total;
-        creditByCustomer.set(
-          row.customerId,
-          (creditByCustomer.get(row.customerId) || 0) + excess
-        );
-      }
-    }
-  }
-
-  // Apply credits to open B2B sales oldest-first (FIFO) within this activity set.
-  const saleIndices = rows
-    .map((row, index) => ({ row, index }))
-    .filter(({ row }) => row.channel === 'b2b' && row.type === 'b2b_sale' && row.customerId)
-    .sort(
-      (a, b) =>
-        new Date(a.row.time).getTime() - new Date(b.row.time).getTime()
-    );
-
-  for (const { row, index } of saleIndices) {
-    const customerId = row.customerId!;
-    const total = Math.max(0, Number(row.totalAmount) || 0);
-    const rawPaid = Math.max(0, Number(row.paidAmount) || 0);
-
-    if (rawPaid > total) {
-      // Sale itself was overpaid: show exact paid amount, 0 unpaid, fully paid
-      rows[index] = {
-        ...row,
-        amount: total,
-        paidAmount: rawPaid,
-        unpaidAmount: 0,
-        paymentStatus: 'FULLY_PAID',
-      };
-    } else {
-      let unpaid = Math.max(0, total - rawPaid);
-      let paid = rawPaid;
-
-      if (unpaid > 0) {
-        const credit = creditByCustomer.get(customerId) || 0;
-        const applied = Math.min(unpaid, credit);
-
-        if (applied > 0) {
-          creditByCustomer.set(customerId, credit - applied);
-          unpaid -= applied;
-          paid += applied;
-        }
-      }
-
-      rows[index] = {
-        ...row,
-        amount: total,
-        paidAmount: paid,
-        unpaidAmount: unpaid,
-        paymentStatus:
-          unpaid <= 0.0001
-            ? 'FULLY_PAID'
-            : paid > 0.0001
-              ? 'PARTIAL'
-              : 'UNPAID',
-      };
-    }
-  }
-
-  return rows;
 }
