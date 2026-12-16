@@ -3,6 +3,7 @@ import { regionScopedWhere } from '@/lib/region';
 import { isOpeningDuesSaleItem } from '@/lib/b2b-opening-entries';
 import { isB2bReturnOrBuybackLine } from '@/lib/dashboard-sales-activities';
 import { discountOnce } from '@/lib/b2b-bill-discount';
+import { buildCylinderTypeLabelMap, resolveCylinderVariantGroup } from '@/lib/cylinder-variant-key';
 
 export interface ProductsSoldItem {
     name: string;
@@ -35,6 +36,7 @@ export async function getProductsSoldData({
             },
             select: {
                 cylinderType: true,
+                cylinderVariantKey: true,
                 quantity: true,
                 totalPrice: true,
                 transaction: { select: { id: true, discountAmount: true } },
@@ -67,6 +69,7 @@ export async function getProductsSoldData({
             select: {
                 productName: true,
                 cylinderType: true,
+                cylinderVariantKey: true,
                 category: true,
                 quantity: true,
                 pricePerItem: true,
@@ -93,20 +96,19 @@ export async function getProductsSoldData({
         distinct: ['cylinderType'],
         select: { cylinderType: true, typeName: true, capacity: true },
     });
-    const typeLabels = new Map(
-        cylinderTypes.map((ct) => [
-            ct.cylinderType,
-            ct.typeName ? `${ct.typeName} (${ct.capacity}kg)` : ct.cylinderType,
-        ])
-    );
+    const typeLabels = buildCylinderTypeLabelMap(cylinderTypes);
 
-    const cylinderMap = new Map<string, { qty: number; revenue: number }>();
+    const cylinderMap = new Map<string, { name: string; rawType: string; qty: number; revenue: number }>();
     const accessoryMap = new Map<string, { qty: number; revenue: number }>();
 
     const b2cDiscountSeen = new Set<string>();
     b2cGasItems.forEach((item) => {
-        const key = item.cylinderType;
-        const existing = cylinderMap.get(key) || { qty: 0, revenue: 0 };
+        const { key, name, rawType } = resolveCylinderVariantGroup(
+            item.cylinderType,
+            item.cylinderVariantKey,
+            typeLabels
+        );
+        const existing = cylinderMap.get(key) || { name, rawType, qty: 0, revenue: 0 };
         existing.qty += item.quantity;
         existing.revenue += Number(item.totalPrice) - discountOnce(
             b2cDiscountSeen,
@@ -130,8 +132,12 @@ export async function getProductsSoldData({
             item.transaction.discountAmount
         );
         if (item.cylinderType) {
-            const key = item.cylinderType;
-            const existing = cylinderMap.get(key) || { qty: 0, revenue: 0 };
+            const { key, name, rawType } = resolveCylinderVariantGroup(
+                item.cylinderType,
+                item.cylinderVariantKey,
+                typeLabels
+            );
+            const existing = cylinderMap.get(key) || { name, rawType, qty: 0, revenue: 0 };
             existing.qty += qty;
             existing.revenue += revenue;
             cylinderMap.set(key, existing);
@@ -156,10 +162,10 @@ export async function getProductsSoldData({
         accessoryMap.set(key, existing);
     });
 
-    const cylinders: ProductsSoldItem[] = Array.from(cylinderMap.entries()).map(([type, data]) => ({
-        name: typeLabels.get(type) || type,
+    const cylinders: ProductsSoldItem[] = Array.from(cylinderMap.values()).map((data) => ({
+        name: data.name,
         type: 'Cylinder',
-        rawType: type,
+        rawType: data.rawType,
         quantity: data.qty,
         revenue: data.revenue,
     }));

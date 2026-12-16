@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db';
 import { regionScopedWhere } from '@/lib/region';
+import { buildCylinderTypeLabelMap, resolveCylinderVariantGroup } from '@/lib/cylinder-variant-key';
 
 export type CylinderReturnKind = 'Empty' | 'Buyback';
 
@@ -45,7 +46,9 @@ export async function getCylinderReturnsData({
                 ],
             },
             select: {
+                transactionId: true,
                 cylinderType: true,
+                cylinderVariantKey: true,
                 quantity: true,
                 remainingKg: true,
                 buybackRate: true,
@@ -61,7 +64,7 @@ export async function getCylinderReturnsData({
                     ...txRegionScope,
                 },
             },
-            select: { cylinderType: true, quantity: true },
+            select: { cylinderType: true, cylinderVariantKey: true, quantity: true },
         }),
         prisma.cylinder.findMany({
             where: regionScopedWhere(regionId),
@@ -70,40 +73,56 @@ export async function getCylinderReturnsData({
         }),
     ]);
 
-    const typeLabels = new Map(
-        cylinderTypes.map((ct) => [
-            ct.cylinderType,
-            ct.typeName ? `${ct.typeName} (${ct.capacity}kg)` : ct.cylinderType,
-        ])
-    );
+    const typeLabels = buildCylinderTypeLabelMap(cylinderTypes);
 
-    const totals = new Map<string, { cylinderType: string; kind: CylinderReturnKind; qty: number }>();
-    const add = (cylinderType: string, kind: CylinderReturnKind, qty: number) => {
+    const totals = new Map<string, { name: string; rawType: string; kind: CylinderReturnKind; qty: number }>();
+    const add = (
+        cylinderType: string,
+        cylinderVariantKey: string | null | undefined,
+        kind: CylinderReturnKind,
+        qty: number,
+    ) => {
         if (!(qty > 0)) return;
-        const key = `${kind}|${cylinderType}`;
-        const existing = totals.get(key) || { cylinderType, kind, qty: 0 };
+        const { key: variantKey, name, rawType } = resolveCylinderVariantGroup(
+            cylinderType,
+            cylinderVariantKey,
+            typeLabels,
+        );
+        const key = `${kind}|${variantKey}`;
+        const existing = totals.get(key) || { name, rawType, kind, qty: 0 };
         existing.qty += qty;
         totals.set(key, existing);
     };
 
+    const txHasExplicitBuybackLine = new Set<string>();
+    b2bItems.forEach((item) => {
+        if (Number(item.remainingKg || 0) > 0 || item.buybackRate !== null) {
+            txHasExplicitBuybackLine.add(item.transactionId);
+        }
+    });
+
     b2bItems.forEach((item) => {
         if (!item.cylinderType) return;
+        const hasExplicitBuyback =
+            Number(item.remainingKg || 0) > 0 || item.buybackRate !== null;
+        // Mixed Empty Return + Buyback transactions carry transactionType BUYBACK;
+        // only fall back to transactionType when no line in that tx has explicit buyback fields (legacy rows).
         const isBuyback =
-            item.transaction.transactionType === 'BUYBACK' ||
-            Number(item.remainingKg || 0) > 0 ||
-            item.buybackRate !== null;
-        add(item.cylinderType, isBuyback ? 'Buyback' : 'Empty', Number(item.quantity));
+            hasExplicitBuyback ||
+            (item.transaction.transactionType === 'BUYBACK' &&
+                !txHasExplicitBuybackLine.has(item.transactionId));
+        add(item.cylinderType, item.cylinderVariantKey, isBuyback ? 'Buyback' : 'Empty', Number(item.quantity));
     });
 
     b2cReturns.forEach((item) => {
-        add(item.cylinderType, 'Empty', item.quantity);
+        add(item.cylinderType, item.cylinderVariantKey, 'Empty', item.quantity);
     });
 
     return Array.from(totals.values())
         .map((t) => ({
-            name: typeLabels.get(t.cylinderType) || t.cylinderType,
+            name: t.name,
             kind: t.kind,
-            rawType: t.cylinderType,
+            rawType: t.rawType,
             quantity: t.qty,
         }))
         .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'Empty' ? -1 : 1));

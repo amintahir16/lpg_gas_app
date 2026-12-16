@@ -1,3 +1,5 @@
+import { getCapacityFromTypeString, getCylinderTypeDisplayName } from '@/lib/cylinder-utils';
+
 /**
  * Stable identity for cylinders: Prisma cylinderType string + normalized typeName + capacity.
  * Delimiter aligns with cylinder-dues / inventory stats grouping.
@@ -96,4 +98,43 @@ export function buildPrismaCylinderVariantWhere(
     ];
   }
   return w;
+}
+
+/** Build fallback display labels per raw cylinderType for legacy rows without cylinderVariantKey. */
+export function buildCylinderTypeLabelMap(
+  cylinderTypes: Array<{ cylinderType: string; typeName: string | null; capacity: unknown }>,
+): Map<string, string> {
+  return new Map(
+    cylinderTypes.map((ct) => {
+      const tnLower = normalizeVariantTypeNameLower(ct.typeName);
+      if (tnLower) {
+        const cap =
+          ct.capacity != null ? Number(ct.capacity) : getCapacityFromTypeString(ct.cylinderType);
+        const tn = tnLower.replace(/\b\w/g, (c) => c.toUpperCase());
+        return [ct.cylinderType, `${tn} (${cap}kg)`];
+      }
+      return [ct.cylinderType, getCylinderTypeDisplayName(ct.cylinderType)];
+    }),
+  );
+}
+
+/** Resolve grouping key and display name using cylinderVariantKey first, falling back to cylinderType. */
+export function resolveCylinderVariantGroup(
+  cylinderType: string,
+  cylinderVariantKey: string | null | undefined,
+  typeLabels: Map<string, string>,
+): { key: string; name: string; rawType: string } {
+  const vk = cylinderVariantKey?.trim();
+  const parsed = vk ? parseCylinderVariantKey(vk) : null;
+  if (parsed?.cylinderType) {
+    const baseType = parsed.cylinderType || cylinderType;
+    const cap = parsed.capacity ?? getCapacityFromTypeString(baseType);
+    const name =
+      parsed.normalizedTypeNameLower && parsed.normalizedTypeNameLower !== 'null'
+        ? `${parsed.normalizedTypeNameLower.replace(/\b\w/g, (c) => c.toUpperCase())} (${cap}kg)`
+        : getCylinderTypeDisplayName(baseType);
+    return { key: `${baseType}::${name.toLowerCase()}`, name, rawType: baseType };
+  }
+  const name = typeLabels.get(cylinderType) || getCylinderTypeDisplayName(cylinderType);
+  return { key: `${cylinderType}::${name.toLowerCase()}`, name, rawType: cylinderType };
 }
