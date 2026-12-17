@@ -10,12 +10,18 @@ import {
 import { adoptLegacyB2bCustomerIfNeeded, getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import {
   isOpeningBalanceTransaction,
-  isOpeningDuesSaleItem,
   isOpeningDuesTransaction,
   OPENING_DUES_REF,
 } from '@/lib/b2b-opening-entries';
 import { isBalanceDiscountTransaction, BALANCE_DISCOUNT_REF } from '@/lib/b2b-balance-discount';
-import { sortTransactionsNewestFirst } from '@/lib/transaction-display-sort';
+import {
+  categorizeB2bReportItems,
+  computeB2bCylinderHistory,
+  computeB2bLedgerTimeline,
+  CylinderLineMovement,
+  CylinderPeriodStat,
+  normalizeZero,
+} from '@/lib/b2b-ledger-timeline';
 import { billDiscountAmount, displayedSaleDebit } from '@/lib/b2b-bill-discount';
 import { formatPaymentMethodLabel } from '@/lib/payment-methods';
 import { logoBase64 } from '@/lib/logoBase64';
@@ -27,16 +33,28 @@ function formatCurrency(amount: number): string {
 // Helper function to format currency with Rs and rounded to whole numbers (for Out, In, Net Balance columns)
 function formatCurrencyRsRounded(amount: number): string {
   const rounded = Math.round(amount);
-  return `Rs ${rounded.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  const normalized = rounded === 0 ? 0 : rounded;
+  const formatted = Math.abs(normalized).toLocaleString('en-PK', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  });
+  return normalized < 0 ? `-Rs ${formatted}` : `Rs ${formatted}`;
 }
 
-// Helper function to format date
+// Helper function to format date (UTC-pinned for YYYY-MM-DD period labels)
 function formatDate(dateString: string | Date): string {
-  const date = typeof dateString === 'string' ? new Date(dateString) : dateString;
+  const trimmed = typeof dateString === 'string' ? dateString.trim() : '';
+  const isDateOnly = typeof dateString === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+  const date = isDateOnly
+    ? new Date(`${trimmed}T00:00:00.000Z`)
+    : typeof dateString === 'string'
+      ? new Date(dateString)
+      : dateString;
   return date.toLocaleDateString('en-PK', {
     year: 'numeric',
     month: 'short',
-    day: 'numeric'
+    day: 'numeric',
+    ...(isDateOnly ? { timeZone: 'UTC' } : {}),
   });
 }
 
@@ -44,19 +62,6 @@ function formatReportReference(ref?: string | null): string {
   const t = (ref || '').trim();
   if (!t || t === OPENING_DUES_REF || t === BALANCE_DISCOUNT_REF || t === 'Payment') return '';
   return t;
-}
-
-type CylinderStat = {
-  delivered: number;
-  returned: number;
-  buyback: number;
-  held: number;
-  buybackWeight: number;
-  buybackCredit: number;
-};
-
-function emptyCylinderStat(): CylinderStat {
-  return { delivered: 0, returned: 0, buyback: 0, held: 0, buybackWeight: 0, buybackCredit: 0 };
 }
 
 /**
@@ -72,56 +77,7 @@ function categorizeItems(
   buybackItems: any[];
   returnItems: any[];
 } {
-  const saleItems: any[] = [];
-  const buybackItems: any[] = [];
-  const returnItems: any[] = [];
-
-  // Tagged opening-dues transaction: every cylinder line is a delivery/holding.
-  if (isOpeningDuesTransaction(transaction)) {
-    return { saleItems: [...items], buybackItems, returnItems };
-  }
-
-  items.forEach(item => {
-    // Untagged zero-value SALE fallback (same helper used by profit/revenue/ledger).
-    if (isOpeningDuesSaleItem(transaction, item)) {
-      saleItems.push(item);
-      return;
-    }
-
-    const hasRegularPrice = item.pricePerItem && Number(item.pricePerItem) > 0;
-    const hasBuybackData = item.remainingKg && Number(item.remainingKg) > 0;
-    // Key check: buybackRate being SET (even if 0) indicates this is a buyback item
-    const hasBuybackRateSet = item.buybackRate !== null && item.buybackRate !== undefined;
-    const isExplicitEmptyReturn = item.returnedCondition === 'EMPTY';
-
-    // BUYBACK items: have buybackRate set (including 0%) - this is the definitive indicator
-    // A buyback with 0% rate still has buybackRate = 0, while sales have buybackRate = null
-    if (hasBuybackRateSet && !isExplicitEmptyReturn) {
-      buybackItems.push(item);
-    }
-    // SALE items: have a regular sale price AND no buyback rate set
-    else if (hasRegularPrice && !hasBuybackRateSet) {
-      saleItems.push(item);
-    }
-    // Empty returns: explicitly marked EMPTY, or cylinder with no sale price and no buyback
-    else if (
-      item.cylinderType &&
-      (isExplicitEmptyReturn || (!hasRegularPrice && !hasBuybackRateSet && !hasBuybackData))
-    ) {
-      returnItems.push(item);
-    }
-    // Professional Accessories (Vaporizers, etc.) - Catch all non-cylinder items
-    // This includes charged items (price > 0) AND free items (price = 0)
-    else if (!item.cylinderType) {
-      saleItems.push(item);
-    }
-    // Default to return items for cylinders
-    else if (item.cylinderType) {
-      returnItems.push(item);
-    }
-  });
-
-  return { saleItems, buybackItems, returnItems };
+  return categorizeB2bReportItems(items, transaction);
 }
 
 // Get transaction type display text with unified transaction support
@@ -239,7 +195,7 @@ function buildItemsDescription(transaction: any, cylinderTypeMap?: Map<string, {
       if (item.remainingKg && Number(item.remainingKg) > 0) {
         details.push(`${Number(item.remainingKg).toFixed(1)}kg`);
       }
-      if (item.buybackRate) {
+      if (item.buybackRate !== null && item.buybackRate !== undefined) {
         details.push(`${(Number(item.buybackRate) * 100).toFixed(0)}%`);
       }
       const detailsStr = details.length > 0 ? ` (${details.join(', ')})` : '';
@@ -267,14 +223,23 @@ function buildItemsDescription(transaction: any, cylinderTypeMap?: Map<string, {
   return parts.join(' | ') || '-';
 }
 
+type ReportTimelineSummary = {
+  openingBalance: number;
+  periodBalanceImpact: number;
+  closingBalance: number;
+  hasStartDate: boolean;
+  hasEndDate: boolean;
+};
+
 // Dynamic import to ensure proper loading in Next.js API routes
 async function generatePDF(
   customer: any,
   transactions: any[],
   startDate: string | null,
   endDate: string | null,
+  timelineSummary: ReportTimelineSummary,
   cylinderTypeMap?: Map<string, { typeName: string | null, capacity: number | null }>,
-  cylinderStats?: Map<string, { delivered: number, returned: number, buyback: number, held: number, buybackWeight: number, buybackCredit: number }>
+  cylinderStats?: Map<string, CylinderPeriodStat>
 ) {
   // Import jsPDF and jspdf-autotable
   const jsPDFModule = await import('jspdf');
@@ -289,33 +254,33 @@ async function generatePDF(
 
   // Professional Header with Company Branding
   doc.setFillColor(243, 101, 35);
-  doc.rect(0, 0, pageWidth, 35, 'F');
+  doc.rect(0, 0, pageWidth, 39, 'F');
 
   // Company Logo Area
   doc.setFillColor(255, 255, 255);
-  doc.circle(25, 17.5, 12, 'F');
+  doc.circle(25, 19.5, 12, 'F');
   const imgData = logoBase64.startsWith('data:') ? logoBase64 : `data:image/png;base64,${logoBase64}`;
-  doc.addImage(imgData, 'PNG', 15.5, 12.75, 19, 9.5);
+  doc.addImage(imgData, 'PNG', 15.5, 14.75, 19, 9.5);
 
   // Report Title
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(24);
   doc.setFont('helvetica', 'bold');
-  doc.text('B2B TRANSACTION REPORT', pageWidth / 2, 22, { align: 'center' });
+  doc.text('B2B TRANSACTION REPORT', pageWidth / 2, 17, { align: 'center' });
 
   // Report Details
   doc.setFontSize(12);
   doc.setFont('helvetica', 'normal');
-  doc.text(`Customer: ${customer.name}`, pageWidth / 2, 30, { align: 'center' });
+  doc.text(`Customer: ${customer.name}`, pageWidth / 2, 26, { align: 'center' });
 
   if (startDate && endDate) {
-    doc.text(`Period: ${formatDate(startDate)} - ${formatDate(endDate)}`, pageWidth / 2, 35, { align: 'center' });
+    doc.text(`Period: ${formatDate(startDate)} - ${formatDate(endDate)}`, pageWidth / 2, 33.5, { align: 'center' });
   } else if (startDate) {
-    doc.text(`Period: From ${formatDate(startDate)}`, pageWidth / 2, 35, { align: 'center' });
+    doc.text(`Period: From ${formatDate(startDate)}`, pageWidth / 2, 33.5, { align: 'center' });
   } else if (endDate) {
-    doc.text(`Period: Up to ${formatDate(endDate)}`, pageWidth / 2, 35, { align: 'center' });
+    doc.text(`Period: Up to ${formatDate(endDate)}`, pageWidth / 2, 33.5, { align: 'center' });
   } else {
-    doc.text(`Period: All Time`, pageWidth / 2, 35, { align: 'center' });
+    doc.text(`Period: All Time`, pageWidth / 2, 33.5, { align: 'center' });
   }
 
   // Reset colors
@@ -323,9 +288,9 @@ async function generatePDF(
 
   // Report Info Box
   doc.setFillColor(248, 249, 250);
-  doc.rect(15, 45, pageWidth - 30, 25, 'F');
+  doc.rect(15, 46, pageWidth - 30, 25, 'F');
   doc.setDrawColor(200, 200, 200);
-  doc.rect(15, 45, pageWidth - 30, 25, 'S');
+  doc.rect(15, 46, pageWidth - 30, 25, 'S');
 
   doc.setFontSize(10);
   doc.setTextColor(100, 100, 100);
@@ -335,13 +300,13 @@ async function generatePDF(
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit'
-  })}`, 20, 55);
+  })}`, 20, 56);
 
-  doc.text(`Report ID: RPT-${Date.now().toString().slice(-6)}`, 20, 60);
-  doc.text(`Total Transactions: ${transactions.length}`, pageWidth - 25, 55, { align: 'right' });
+  doc.text(`Report ID: RPT-${Date.now().toString().slice(-6)}`, 20, 61);
+  doc.text(`Total Transactions: ${transactions.length}`, pageWidth - 25, 56, { align: 'right' });
 
   // Customer Information Section
-  let yPosition = 80;
+  let yPosition = 81;
   doc.setFillColor(52, 73, 94);
   doc.rect(15, yPosition, pageWidth - 30, 8, 'F');
   doc.setTextColor(255, 255, 255);
@@ -388,8 +353,8 @@ async function generatePDF(
 
   yPosition += 10;
 
-  // Prepare table data — newest first (date → time → bill no → createdAt)
-  const sortedTransactions = sortTransactionsNewestFirst(transactions);
+  // Pre-sorted newest-first with running balances from the shared timeline
+  const sortedTransactions = transactions;
 
   const tableData = sortedTransactions.map((transaction, index) => {
     const date = formatDate(transaction.date);
@@ -412,7 +377,10 @@ async function generatePDF(
       const saleTotal = saleItems.reduce((sum: number, item: any) => sum + (Number(item.totalPrice) || 0), 0);
 
       // Calculate buyback credit
-      const buybackCredit = buybackItems.reduce((sum: number, item: any) => sum + (Number(item.totalPrice) || 0), 0);
+      const buybackCredit = buybackItems.reduce(
+        (sum: number, item: any) => sum + (Number(item.totalPrice || item.buybackTotal) || 0),
+        0
+      );
 
       const debitAmount = displayedSaleDebit({
         saleTotal,
@@ -436,7 +404,7 @@ async function generatePDF(
       credit = formatCurrencyRsRounded(totalAmount);
     }
 
-    const netBalance = -(transaction.runningBalance || 0);
+    const netBalance = normalizeZero(-(transaction.runningBalance || 0));
 
     // Get transaction type text with unified support
     const transactionTypeText = getTransactionTypeText(transaction, cylinderTypeMap);
@@ -461,7 +429,10 @@ async function generatePDF(
       // Calculate Net Transaction Amount = Sale Total - Buyback Credit
       const { saleItems, buybackItems } = categorizeItems(t.items || [], t);
       const saleTotal = saleItems.reduce((sSum: number, item: any) => sSum + (Number(item.totalPrice) || 0), 0);
-      const buybackCredit = buybackItems.reduce((bSum: number, item: any) => bSum + (Number(item.totalPrice) || 0), 0);
+      const buybackCredit = buybackItems.reduce(
+        (bSum: number, item: any) => bSum + (Number(item.totalPrice || item.buybackTotal) || 0),
+        0
+      );
       const netTransactionAmount = saleTotal - buybackCredit - billDiscountAmount(t.discountAmount);
 
       // If we have sale items, use net amount; otherwise fallback to totalAmount
@@ -487,6 +458,26 @@ async function generatePDF(
     return sum;
   }, 0);
 
+  const openingDisplayBalance = normalizeZero(-timelineSummary.openingBalance);
+  const closingDisplayBalance = normalizeZero(-timelineSummary.closingBalance);
+
+  const openingRowIndex = timelineSummary.hasStartDate ? tableData.length : -1;
+  if (timelineSummary.hasStartDate) {
+    tableData.push([
+      '',
+      startDate ? `Before ${formatDate(startDate)}` : '',
+      '-',
+      '',
+      '',
+      'Opening Balance',
+      'Balance brought forward',
+      '',
+      '',
+      formatCurrencyRsRounded(openingDisplayBalance)
+    ]);
+  }
+
+  const totalRowIndex = tableData.length;
   tableData.push([
     '',
     '',
@@ -497,7 +488,7 @@ async function generatePDF(
     '',
     formatCurrencyRsRounded(totalOut),
     formatCurrencyRsRounded(totalIn),
-    ''
+    formatCurrencyRsRounded(closingDisplayBalance)
   ]);
 
   // Add table
@@ -534,6 +525,18 @@ async function generatePDF(
       8: { halign: 'right', cellWidth: 16 },        // In (+)
       9: { halign: 'right', cellWidth: 18 }         // Balance
     },
+    didParseCell: (data) => {
+      if (data.section !== 'body') return;
+      if (openingRowIndex !== -1 && data.row.index === openingRowIndex) {
+        data.cell.styles.fillColor = [238, 242, 247];
+        data.cell.styles.fontStyle = 'italic';
+        data.cell.styles.textColor = [52, 73, 94];
+      } else if (data.row.index === totalRowIndex) {
+        data.cell.styles.fillColor = [241, 243, 245];
+        data.cell.styles.fontStyle = 'bold';
+        data.cell.styles.textColor = [33, 37, 41];
+      }
+    },
     margin: { left: 15, right: 15, bottom: 35 }
   });
 
@@ -542,7 +545,39 @@ async function generatePDF(
   // Cylinder History Section
   const historyY = (doc as any).lastAutoTable?.finalY || yPosition;
 
+  const historyData: string[][] = [];
+
   if (cylinderStats && cylinderStats.size > 0) {
+    cylinderStats.forEach((stats, type) => {
+      if (
+        stats.openingHeld !== 0 ||
+        stats.delivered > 0 ||
+        stats.returned > 0 ||
+        stats.buyback > 0 ||
+        stats.held !== 0
+      ) {
+        const typeName = formatB2bVariantKeyForReport(type, cylinderTypeMap);
+        const row = timelineSummary.hasStartDate
+          ? [
+              typeName,
+              stats.openingHeld.toString(),
+              stats.delivered.toString(),
+              stats.returned.toString(),
+              stats.held.toString(),
+            ]
+          : [
+              typeName,
+              stats.delivered.toString(),
+              stats.returned.toString(),
+              stats.held.toString(),
+            ];
+
+        historyData.push(row);
+      }
+    });
+  }
+
+  if (historyData.length > 0) {
     if (historyY > pageHeight - 90) {
       doc.addPage();
       yPosition = 20;
@@ -557,93 +592,73 @@ async function generatePDF(
     doc.setFontSize(14);
     doc.setFont('helvetica', 'bold');
     doc.text('CYLINDER HISTORY', 20, yPosition + 6);
+    if (timelineSummary.hasStartDate || timelineSummary.hasEndDate) {
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'normal');
+      const scopeLabel =
+        startDate && endDate
+          ? `Period: ${formatDate(startDate)} - ${formatDate(endDate)}`
+          : startDate
+            ? `From ${formatDate(startDate)}`
+            : `Up to ${formatDate(endDate!)}`;
+      doc.text(scopeLabel, pageWidth - 20, yPosition + 5.8, { align: 'right' });
+    }
 
     yPosition += 10;
 
-    // Prepare table data
-    const historyData: any[] = [];
-    let hasAnyBuyback = false;
-    
-    // Check if any cylinder has buyback weight or credit
-    cylinderStats.forEach(stats => {
-      if (stats.buybackWeight > 0 || stats.buybackCredit > 0) {
-        hasAnyBuyback = true;
-      }
-    });
+    const historyHeader = timelineSummary.hasStartDate
+      ? ['Type', 'Opening Held', 'Delivered', 'Returned', 'Holding Qty']
+      : ['Type', 'Delivered', 'Returned', 'Holding Qty'];
 
-    cylinderStats.forEach((stats, type) => {
-      if (stats.delivered > 0 || stats.returned > 0 || stats.buyback > 0 || stats.held !== 0) {
-        const typeName = formatB2bVariantKeyForReport(type, cylinderTypeMap);
-        const row = [
-          typeName,
-          stats.delivered.toString(),
-          stats.returned.toString()
-        ];
-        
-        if (hasAnyBuyback) {
-          row.push(stats.buybackWeight > 0 ? `${stats.buybackWeight.toFixed(1)}kg` : '-');
-          row.push(stats.buybackCredit > 0 ? formatCurrencyRsRounded(stats.buybackCredit) : '-');
+    const historyColumnStyles: Parameters<typeof autoTable>[1]['columnStyles'] = timelineSummary.hasStartDate
+      ? {
+          0: { halign: 'left', cellWidth: 84 },
+          1: { cellWidth: 24 },
+          2: { cellWidth: 22 },
+          3: { cellWidth: 22 },
+          4: { fontStyle: 'bold', cellWidth: 28 },
         }
-        
-        row.push(stats.held.toString());
-        historyData.push(row);
-      }
-    });
-
-    if (historyData.length > 0) {
-      const historyHeader = ['Type', 'Delivered', 'Returned'];
-      if (hasAnyBuyback) {
-        historyHeader.push('Bought Back Gas', 'Total Credit');
-      }
-      historyHeader.push('Holding Qty');
-
-      autoTable(doc, {
-        head: [historyHeader],
-        body: historyData,
-        startY: yPosition,
-        tableWidth: pageWidth - 30,
-        styles: {
-          fontSize: 8,
-          cellPadding: 3,
-          lineColor: [200, 200, 200],
-          lineWidth: 0.5,
-          overflow: 'linebreak',
-          halign: 'center'
-        },
-        headStyles: {
-          fillColor: [52, 73, 94], // Matching Transaction History Header
-          textColor: [255, 255, 255],
-          fontStyle: 'bold',
-          fontSize: 9
-        },
-        alternateRowStyles: {
-          fillColor: [248, 249, 250]
-        },
-        columnStyles: hasAnyBuyback ? {
-          0: { halign: 'left', cellWidth: 40 },
-          1: { cellWidth: 20 },
-          2: { cellWidth: 20 },
-          3: { cellWidth: 35 },
-          4: { cellWidth: 35 },
-          5: { fontStyle: 'bold', cellWidth: 30 } // Emphasize Holding Qty
-        } : {
+      : {
           0: { halign: 'left', cellWidth: 110 },
           1: { cellWidth: 20 },
           2: { cellWidth: 20 },
-          3: { fontStyle: 'bold', cellWidth: 30 }
-        },
-        margin: { left: 15, right: 15, bottom: 35 }
-      });
+          3: { fontStyle: 'bold', cellWidth: 30 },
+        };
 
-      yPosition = (doc as any).lastAutoTable?.finalY + 5;
-    }
+    autoTable(doc, {
+      head: [historyHeader],
+      body: historyData,
+      startY: yPosition,
+      tableWidth: pageWidth - 30,
+      styles: {
+        fontSize: 8,
+        cellPadding: 3,
+        lineColor: [200, 200, 200],
+        lineWidth: 0.5,
+        overflow: 'linebreak',
+        halign: 'center'
+      },
+      headStyles: {
+        fillColor: [52, 73, 94], // Matching Transaction History Header
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+        fontSize: 9
+      },
+      alternateRowStyles: {
+        fillColor: [248, 249, 250]
+      },
+      columnStyles: historyColumnStyles,
+      margin: { left: 15, right: 15, bottom: 35 }
+    });
+
+    yPosition = (doc as any).lastAutoTable?.finalY + 5;
   } else {
     yPosition = historyY + 5;
   }
 
   // Financial Summary Section check page break
-  // Height of financial summary is ~85 (Header 8 + Gap 12 + Box 65)
-  if (yPosition > pageHeight - 120) {
+  const boxHeight = timelineSummary.hasStartDate ? 94 : 68;
+  if (yPosition > pageHeight - (boxHeight + 48)) {
     doc.addPage();
     yPosition = 20;
   }
@@ -660,66 +675,137 @@ async function generatePDF(
 
   // Summary Box - Financial
   doc.setFillColor(248, 249, 250);
-  doc.rect(15, yPosition, pageWidth - 30, 65, 'F');
+  doc.rect(15, yPosition, pageWidth - 30, boxHeight, 'F');
   doc.setDrawColor(200, 200, 200);
-  doc.rect(15, yPosition, pageWidth - 30, 65, 'S');
-
+  doc.rect(15, yPosition, pageWidth - 30, boxHeight, 'S');
 
   // Date Range Info
   doc.setTextColor(100, 100, 100);
   doc.setFontSize(9);
   doc.setFont('helvetica', 'normal');
-  const dateRangeText = startDate && endDate
-    ? `Summary for Period: ${formatDate(startDate)} - ${formatDate(endDate)}`
-    : 'Summary for All Time';
+  const dateRangeText =
+    startDate && endDate
+      ? `Summary for Period: ${formatDate(startDate)} - ${formatDate(endDate)}`
+      : startDate
+        ? `Summary from ${formatDate(startDate)}`
+        : endDate
+          ? `Summary up to ${formatDate(endDate)}`
+          : 'Summary for All Time';
   doc.text(dateRangeText, 25, yPosition + 10);
 
-  // Summary Content
-  doc.setTextColor(0, 0, 0);
-  doc.setFontSize(12);
-  doc.setFont('helvetica', 'bold');
+  const openingDisplay = openingDisplayBalance;
+  const periodNetDisplay = normalizeZero(-timelineSummary.periodBalanceImpact);
+  const closingDisplay = closingDisplayBalance;
 
-  // Total Transactions
-  doc.text('Total Transactions:', 25, yPosition + 22);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`${transactions.length}`, pageWidth - 25, yPosition + 22, { align: 'right' });
+  const setBalanceColor = (val: number) => {
+    if (val < 0) doc.setTextColor(231, 76, 60);
+    else if (val > 0) doc.setTextColor(39, 174, 96);
+    else doc.setTextColor(44, 62, 80);
+  };
 
-  // Total Out (Sales)
-  doc.setFont('helvetica', 'bold');
-  doc.text('Total Out (-):', 25, yPosition + 32);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(231, 76, 60); // Red color
-  doc.text(formatCurrencyRsRounded(totalOut), pageWidth - 25, yPosition + 32, { align: 'right' });
+  if (timelineSummary.hasStartDate) {
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Total Transactions:', 25, yPosition + 21);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`${transactions.length}`, pageWidth - 25, yPosition + 21, { align: 'right' });
 
-  // Total In (Payments + Buybacks)
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(0, 0, 0);
-  doc.text('Total In (+):', 25, yPosition + 42);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(39, 174, 96); // Green color
-  doc.text(formatCurrencyRsRounded(totalIn), pageWidth - 25, yPosition + 42, { align: 'right' });
+    doc.setFont('helvetica', 'bold');
+    doc.text('Opening Balance (B/F):', 25, yPosition + 31);
+    doc.setFont('helvetica', 'normal');
+    setBalanceColor(openingDisplay);
+    doc.text(formatCurrencyRsRounded(openingDisplay), pageWidth - 25, yPosition + 31, { align: 'right' });
 
-  // Net Balance
-  const netBalance = totalOut - totalIn;
-  const displayBalance = netBalance;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.setTextColor(0, 0, 0);
-  doc.text('Net Balance:', 25, yPosition + 55);
-  doc.setTextColor(displayBalance > 0 ? 231 : 39, displayBalance > 0 ? 76 : 174, displayBalance > 0 ? 60 : 96);
-  const balanceValueText = displayBalance > 0 ? `-${formatCurrencyRsRounded(displayBalance)}` : formatCurrencyRsRounded(Math.abs(displayBalance));
-  doc.text(balanceValueText, pageWidth - 25, yPosition + 55, { align: 'right' });
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Total Out (-):', 25, yPosition + 41);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(231, 76, 60);
+    doc.text(formatCurrencyRsRounded(totalOut), pageWidth - 25, yPosition + 41, { align: 'right' });
 
-  // Balance Interpretation
-  doc.setTextColor(100, 100, 100);
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'italic');
-  const balanceStatusText = displayBalance > 0
-    ? 'Customer owes you'
-    : displayBalance < 0
-      ? 'Customer has credit'
-      : 'Balance settled';
-  doc.text(balanceStatusText, 25, yPosition + 62);
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Total In (+):', 25, yPosition + 51);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(39, 174, 96);
+    doc.text(formatCurrencyRsRounded(totalIn), pageWidth - 25, yPosition + 51, { align: 'right' });
+
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Period Net Change:', 25, yPosition + 61);
+    doc.setFont('helvetica', 'normal');
+    setBalanceColor(periodNetDisplay);
+    const periodNetText =
+      periodNetDisplay > 0
+        ? `+${formatCurrencyRsRounded(periodNetDisplay)}`
+        : formatCurrencyRsRounded(periodNetDisplay);
+    doc.text(periodNetText, pageWidth - 25, yPosition + 61, { align: 'right' });
+
+    doc.setDrawColor(210, 210, 210);
+    doc.line(25, yPosition + 68, pageWidth - 25, yPosition + 68);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(0, 0, 0);
+    const closingLabel = endDate
+      ? `Closing Balance (as of ${formatDate(endDate)}):`
+      : 'Closing Balance:';
+    doc.text(closingLabel, 25, yPosition + 80);
+    setBalanceColor(closingDisplay);
+    doc.text(formatCurrencyRsRounded(closingDisplay), pageWidth - 25, yPosition + 80, { align: 'right' });
+
+    doc.setTextColor(100, 100, 100);
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'italic');
+    const balanceStatusText = closingDisplay < 0
+      ? 'Customer owes you'
+      : closingDisplay > 0
+        ? 'Customer has credit'
+        : 'Balance settled';
+    doc.text(balanceStatusText, 25, yPosition + 88);
+  } else {
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+
+    doc.text('Total Transactions:', 25, yPosition + 22);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`${transactions.length}`, pageWidth - 25, yPosition + 22, { align: 'right' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Total Out (-):', 25, yPosition + 32);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(231, 76, 60);
+    doc.text(formatCurrencyRsRounded(totalOut), pageWidth - 25, yPosition + 32, { align: 'right' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(0, 0, 0);
+    doc.text('Total In (+):', 25, yPosition + 42);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(39, 174, 96);
+    doc.text(formatCurrencyRsRounded(totalIn), pageWidth - 25, yPosition + 42, { align: 'right' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    doc.setTextColor(0, 0, 0);
+    const closingLabel = endDate
+      ? `Closing Balance (as of ${formatDate(endDate)}):`
+      : 'Net Balance:';
+    doc.text(closingLabel, 25, yPosition + 55);
+    setBalanceColor(closingDisplay);
+    doc.text(formatCurrencyRsRounded(closingDisplay), pageWidth - 25, yPosition + 55, { align: 'right' });
+
+    doc.setTextColor(100, 100, 100);
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'italic');
+    const balanceStatusText = closingDisplay < 0
+      ? 'Customer owes you'
+      : closingDisplay > 0
+        ? 'Customer has credit'
+        : 'Balance settled';
+    doc.text(balanceStatusText, 25, yPosition + 62);
+  }
 
   // Add Footer to All Pages
   const pageCount = doc.getNumberOfPages();
@@ -779,21 +865,7 @@ export async function GET(
       return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
     }
 
-    // Build date filter (region-scoped)
-    const transactionWhere: any = { customerId, voided: false, ...regionScopedWhere(regionId) };
-    if (startDate || endDate) {
-      transactionWhere.date = {};
-      if (startDate) {
-        transactionWhere.date.gte = new Date(startDate);
-      }
-      if (endDate) {
-        const endDateObj = new Date(endDate);
-        endDateObj.setHours(23, 59, 59, 999);
-        transactionWhere.date.lte = endDateObj;
-      }
-    }
-
-    // Get ALL transactions first to calculate running balance correctly (region-scoped)
+    // Get ALL non-voided transactions to build a deterministic chronological timeline (region-scoped)
     const allTransactions = await prisma.b2BTransaction.findMany({
       where: { customerId, voided: false, ...regionScopedWhere(regionId) },
       include: {
@@ -802,119 +874,8 @@ export async function GET(
       orderBy: { createdAt: 'asc' },
     });
 
-    // Get filtered transactions if date filter is applied
-    const filteredTransactions = (startDate || endDate)
-      ? await prisma.b2BTransaction.findMany({
-        where: transactionWhere,
-        include: {
-          items: true,
-        },
-        orderBy: { createdAt: 'asc' },
-      })
-      : allTransactions;
-
-    // Calculate running balance for all transactions
-    let runningBalance = 0;
-    const allTransactionsWithBalance = allTransactions.map((transaction) => {
-      const totalAmount = parseFloat(transaction.totalAmount.toString());
-      let balanceImpact = 0;
-      switch (transaction.transactionType) {
-        case 'SALE':
-          if (transaction.paidAmount !== null && transaction.paidAmount !== undefined) {
-            balanceImpact = totalAmount - parseFloat(transaction.paidAmount.toString());
-          } else if (transaction.paymentStatus === 'FULLY_PAID') {
-            balanceImpact = 0;
-          } else if (transaction.unpaidAmount !== null && transaction.unpaidAmount !== undefined) {
-            balanceImpact = parseFloat(transaction.unpaidAmount.toString());
-          } else {
-            balanceImpact = totalAmount;
-          }
-          break;
-        case 'PAYMENT':
-        case 'BUYBACK':
-        case 'ADJUSTMENT':
-        case 'CREDIT_NOTE':
-          balanceImpact = -totalAmount;
-          break;
-        default:
-          balanceImpact = 0;
-      }
-      runningBalance += balanceImpact;
-      return {
-        ...transaction,
-        runningBalance: runningBalance
-      };
-    });
-
-    // Calculate starting balance before filtered range
-    let startingBalance = 0;
-    if (filteredTransactions.length > 0 && (startDate || endDate)) {
-      const firstFilteredCreatedAt = filteredTransactions[0].createdAt;
-      const transactionsBeforeFilter = allTransactions.filter(t =>
-        t.createdAt < firstFilteredCreatedAt
-      );
-
-      transactionsBeforeFilter.forEach(transaction => {
-        const totalAmount = parseFloat(transaction.totalAmount.toString());
-        let balanceImpact = 0;
-        switch (transaction.transactionType) {
-          case 'SALE':
-            if (transaction.paidAmount !== null && transaction.paidAmount !== undefined) {
-              balanceImpact = totalAmount - parseFloat(transaction.paidAmount.toString());
-            } else if (transaction.paymentStatus === 'FULLY_PAID') {
-              balanceImpact = 0;
-            } else if (transaction.unpaidAmount !== null && transaction.unpaidAmount !== undefined) {
-              balanceImpact = parseFloat(transaction.unpaidAmount.toString());
-            } else {
-              balanceImpact = totalAmount;
-            }
-            break;
-          case 'PAYMENT':
-          case 'BUYBACK':
-          case 'ADJUSTMENT':
-          case 'CREDIT_NOTE':
-            balanceImpact = -totalAmount;
-            break;
-          default:
-            balanceImpact = 0;
-        }
-        startingBalance += balanceImpact;
-      });
-    }
-
-    // Calculate running balances for filtered transactions
-    let currentBalance = startingBalance;
-    const transactionsWithBalance = filteredTransactions.map((transaction) => {
-      const totalAmount = parseFloat(transaction.totalAmount.toString());
-      let balanceImpact = 0;
-      switch (transaction.transactionType) {
-        case 'SALE':
-          if (transaction.paidAmount !== null && transaction.paidAmount !== undefined) {
-            balanceImpact = totalAmount - parseFloat(transaction.paidAmount.toString());
-          } else if (transaction.paymentStatus === 'FULLY_PAID') {
-            balanceImpact = 0;
-          } else if (transaction.unpaidAmount !== null && transaction.unpaidAmount !== undefined) {
-            balanceImpact = parseFloat(transaction.unpaidAmount.toString());
-          } else {
-            balanceImpact = totalAmount;
-          }
-          break;
-        case 'PAYMENT':
-        case 'BUYBACK':
-        case 'ADJUSTMENT':
-        case 'CREDIT_NOTE':
-          balanceImpact = -totalAmount;
-          break;
-        default:
-          balanceImpact = 0;
-      }
-      currentBalance += balanceImpact;
-
-      return {
-        ...transaction,
-        runningBalance: currentBalance
-      };
-    });
+    const timeline = computeB2bLedgerTimeline(allTransactions, { startDate, endDate });
+    const transactionsWithBalance = timeline.filteredNewestFirst;
 
     // Build cylinder type mapping for proper display names
     const uniqueCylinderTypes = new Set<string>();
@@ -958,65 +919,62 @@ export async function GET(
       });
     }
 
-    // Calculate Dynamic Cylinder Statistics
-    // Iterate through all transactions UP TO the end date (or all if no end date)
-    const cylinderStats = new Map<string, CylinderStat>();
+    // Calculate period-aware cylinder movement + cumulative Holding Qty up to endDate
+    const mapLines = (
+      items: Array<{
+        cylinderType?: string | null;
+        cylinderVariantKey?: string | null;
+        quantity?: unknown;
+        remainingKg?: unknown;
+        totalPrice?: unknown;
+        buybackTotal?: unknown;
+      }>
+    ): CylinderLineMovement[] =>
+      items.reduce<CylinderLineMovement[]>((acc, item) => {
+        const variantKey = b2bItemVariantKey(item);
+        if (!variantKey) return acc;
+        acc.push({
+          variantKey,
+          quantity: item.quantity ? Number(item.quantity) : 0,
+          remainingKg: item.remainingKg ? Number(item.remainingKg) : 0,
+          totalPrice: Number(item.totalPrice || item.buybackTotal) || 0,
+        });
+        return acc;
+      }, []);
 
-    const holdingCalculationTransactions = endDate
-      ? allTransactions.filter(t => new Date(t.date).getTime() <= new Date(endDate).setHours(23, 59, 59, 999))
-      : allTransactions;
-
-    holdingCalculationTransactions.forEach(transaction => {
-      const items = transaction.items || [];
-      // categorizeItems treats opening cylinder dues as deliveries (not returns)
-      const { saleItems, buybackItems, returnItems } = categorizeItems(items, transaction);
-
-      // Sale / opening-dues deliveries -> ADD to delivered and held
-      saleItems.forEach((item: any) => {
-        const vk = b2bItemVariantKey(item);
-        if (!vk) return;
-        const current = cylinderStats.get(vk) || emptyCylinderStat();
-        const qty = item.quantity ? Number(item.quantity) : 0;
-        current.delivered += qty;
-        current.held += qty;
-        cylinderStats.set(vk, current);
-      });
-
-      // Buyback Items (Returns with value) -> ADD to returned, ADD weight/credit, SUBTRACT from held
-      buybackItems.forEach((item: any) => {
-        const vk = b2bItemVariantKey(item);
-        if (!vk) return;
-        const current = cylinderStats.get(vk) || emptyCylinderStat();
-        const qty = item.quantity ? Number(item.quantity) : 0;
-        current.returned += qty;
-        current.buyback += qty;
-        current.held -= qty;
-
-        if (item.remainingKg) {
-          current.buybackWeight += Number(item.remainingKg) * qty;
-        }
-        if (item.totalPrice) {
-          current.buybackCredit += Number(item.totalPrice);
-        }
-
-        cylinderStats.set(vk, current);
-      });
-
-      // Return Items (Empty Returns) -> ADD to returned, SUBTRACT from held
-      returnItems.forEach((item: any) => {
-        const vk = b2bItemVariantKey(item);
-        if (!vk) return;
-        const current = cylinderStats.get(vk) || emptyCylinderStat();
-        const qty = item.quantity ? Number(item.quantity) : 0;
-        current.returned += qty;
-        current.held -= qty;
-        cylinderStats.set(vk, current);
-      });
-    });
+    const cylinderStats = computeB2bCylinderHistory(
+      allTransactions,
+      { startDate, endDate },
+      (transaction) => {
+        const { saleItems, buybackItems, returnItems } = categorizeItems(
+          transaction.items || [],
+          transaction
+        );
+        return {
+          deliveries: mapLines(saleItems),
+          buybacks: mapLines(buybackItems),
+          returns: mapLines(returnItems),
+        };
+      }
+    );
 
     // Holding Qty = Delivered − Returned (opening dues count as Delivered).
     // Generate PDF
-    const doc = await generatePDF(customer, transactionsWithBalance, startDate, endDate, cylinderTypeMap, cylinderStats);
+    const doc = await generatePDF(
+      customer,
+      transactionsWithBalance,
+      startDate,
+      endDate,
+      {
+        openingBalance: timeline.openingBalance,
+        periodBalanceImpact: timeline.periodBalanceImpact,
+        closingBalance: timeline.closingBalance,
+        hasStartDate: timeline.hasStartDate,
+        hasEndDate: timeline.hasEndDate,
+      },
+      cylinderTypeMap,
+      cylinderStats
+    );
 
     // Generate PDF buffer
     const pdfBlob = doc.output('blob');

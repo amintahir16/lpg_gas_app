@@ -8,7 +8,9 @@ import {
   ArrowPathIcon,
   BanknotesIcon,
   BuildingLibraryIcon,
+  CheckCircleIcon,
   ExclamationTriangleIcon,
+  InformationCircleIcon,
   PlusIcon,
   ScaleIcon,
   TrashIcon,
@@ -297,6 +299,38 @@ export default function BusinessEquityPage() {
     label: w.name,
   }));
 
+  const capitalPutInBreakdown = cap
+    ? [
+        cap.openingCapital > 0 ? `Opening ${formatCurrency(cap.openingCapital)}` : null,
+        cap.walletCapitalInjections > 0
+          ? `Wallet ${formatCurrency(cap.walletCapitalInjections)}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · ') || 'No capital recorded'
+    : '';
+
+  const drawingsBreakdown = cap
+    ? [
+        cap.personalExpenses > 0 ? `Personal ${formatCurrency(cap.personalExpenses)}` : null,
+        cap.taggedOwnerWithdrawals > 0
+          ? `Cash ${formatCurrency(cap.taggedOwnerWithdrawals)}`
+          : null,
+        cap.historicalDrawings > 0
+          ? `Historical ${formatCurrency(cap.historicalDrawings)}`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(' · ') || 'No drawings recorded'
+    : '';
+
+  const needsOpeningCapitalHint = Boolean(
+    calc && cap && cap.openingCapital === 0 && calc.totalEquity > 0
+  );
+  const isBalanced = Boolean(
+    calc && cap && cap.netOwnerCapital + cap.retainedProfit === calc.totalEquity
+  );
+
   if (status === 'loading' || (status === 'authenticated' && session?.user?.role !== 'SUPER_ADMIN')) {
     return null;
   }
@@ -325,8 +359,8 @@ export default function BusinessEquityPage() {
                 {data?.regionName || 'Loading...'} • All-Time Live
               </Badge>
             </div>
-            <p className="text-sm text-gray-600">
-              Live Net Worth (Total Assets − Total Liabilities) and Owner Capital still invested in the business
+            <p className="text-sm text-gray-500 mt-0.5">
+              Live net worth and owner capital overview
             </p>
           </div>
         </div>
@@ -374,62 +408,58 @@ export default function BusinessEquityPage() {
       )}
 
       {/* Top 3 Balance Sheet Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         {/* Total Equity */}
-        <div className="relative overflow-hidden rounded-2xl p-6 bg-gradient-to-br from-slate-800 to-slate-950 text-white shadow-sm">
+        <div className="relative overflow-hidden rounded-2xl p-5 bg-gradient-to-br from-slate-800 to-slate-950 text-white shadow-sm">
           <div className="absolute -right-6 -bottom-6 w-32 h-32 rounded-full bg-white/10 blur-xl pointer-events-none" />
           <div className="relative z-10">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between mb-2.5">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Total Business Equity
+                Business Equity
               </span>
               <div className="p-2 rounded-xl bg-white/15">
                 <ScaleIcon className="w-5 h-5 text-white" />
               </div>
             </div>
-            <div className="text-3xl font-extrabold mb-1">
+            <div className="text-3xl font-extrabold tracking-tight tabular-nums mb-1">
               {loading && !calc ? (
                 <div className="h-9 w-44 bg-white/20 rounded-lg animate-pulse" />
               ) : (
                 formatCurrency(calc?.totalEquity ?? 0)
               )}
             </div>
-            <p className="text-xs text-slate-300">
-              Assets − Liabilities (total value currently inside business)
-            </p>
+            <p className="text-xs text-slate-300">Assets minus liabilities</p>
           </div>
         </div>
 
         {/* Total Assets */}
-        <div className="relative overflow-hidden rounded-2xl p-6 bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm">
+        <div className="relative overflow-hidden rounded-2xl p-5 bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm">
           <div className="absolute -right-6 -bottom-6 w-32 h-32 rounded-full bg-white/10 blur-xl pointer-events-none" />
           <div className="relative z-10">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between mb-2.5">
               <span className="text-xs font-semibold uppercase tracking-wider text-emerald-100">
-                Total Business Assets
+                Total Assets
               </span>
               <div className="p-2 rounded-xl bg-white/20">
                 <BanknotesIcon className="w-5 h-5 text-white" />
               </div>
             </div>
-            <div className="text-3xl font-extrabold mb-1">
+            <div className="text-3xl font-extrabold tracking-tight tabular-nums mb-1">
               {loading && !calc ? (
                 <div className="h-9 w-44 bg-white/20 rounded-lg animate-pulse" />
               ) : (
                 formatCurrency(calc?.totalAssets ?? 0)
               )}
             </div>
-            <p className="text-xs text-emerald-100">
-              Wallets, cylinder shells, full gas, stock, B2B dues &amp; advances
-            </p>
+            <p className="text-xs text-emerald-100">What the business owns</p>
           </div>
         </div>
 
         {/* Total Liabilities */}
-        <div className="relative overflow-hidden rounded-2xl p-6 bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-sm">
+        <div className="relative overflow-hidden rounded-2xl p-5 bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-sm">
           <div className="absolute -right-6 -bottom-6 w-32 h-32 rounded-full bg-white/10 blur-xl pointer-events-none" />
           <div className="relative z-10">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between mb-2.5">
               <span className="text-xs font-semibold uppercase tracking-wider text-rose-100">
                 Total Liabilities
               </span>
@@ -437,27 +467,27 @@ export default function BusinessEquityPage() {
                 <BuildingLibraryIcon className="w-5 h-5 text-white" />
               </div>
             </div>
-            <div className="text-3xl font-extrabold mb-1">
+            <div className="text-3xl font-extrabold tracking-tight tabular-nums mb-1">
               {loading && !calc ? (
                 <div className="h-9 w-44 bg-white/20 rounded-lg animate-pulse" />
               ) : (
                 formatCurrency(calc?.totalLiabilities ?? 0)
               )}
             </div>
-            <p className="text-xs text-rose-100">
-              Vendor payables, B2C security deposits &amp; customer credits
-            </p>
+            <p className="text-xs text-rose-100">What the business owes</p>
           </div>
         </div>
       </div>
 
-      {/* Owner Capital Put In & Growth Reconciliation */}
-      <Card>
-        <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      {/* Owner Capital & Growth Summary */}
+      <Card className="border border-gray-200/80 shadow-sm">
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4">
           <div>
-            <CardTitle>Owner Capital &amp; Retained Growth Tracker</CardTitle>
-            <CardDescription>
-              Reconciles how much owner money went into the business vs. retained profit earned inside it
+            <CardTitle className="text-base font-bold text-gray-900">
+              Owner Capital &amp; Growth
+            </CardTitle>
+            <CardDescription className="text-xs text-gray-500 mt-0.5">
+              How much equity came from owner investment vs. business growth
             </CardDescription>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -466,103 +496,154 @@ export default function BusinessEquityPage() {
               variant="outline"
               size="sm"
               onClick={() => openModal('OPENING_CAPITAL')}
-              className="text-xs"
+              className="h-8 px-3 text-xs font-medium"
             >
-              + Add Opening Capital
+              + Opening Capital
             </Button>
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => openModal('OWNER_DRAWING')}
-              className="text-xs text-rose-700 border-rose-200 hover:bg-rose-50"
+              className="h-8 px-3 text-xs font-medium text-rose-700 border-rose-200 hover:bg-rose-50"
             >
-              − Record Drawing
+              − Drawing
             </Button>
           </div>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
-                1. Owner Capital Put In
-              </p>
-              <p className="text-2xl font-bold text-gray-900 mt-1">
-                {formatCurrency(cap?.capitalPutIn ?? 0)}
-              </p>
-              <div className="mt-2 space-y-0.5 text-xs text-gray-600">
-                <div className="flex justify-between">
-                  <span>Opening / Existing Capital:</span>
-                  <span className="font-medium">{formatCurrency(cap?.openingCapital ?? 0)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Wallet Capital Deposits:</span>
-                  <span className="font-medium">{formatCurrency(cap?.walletCapitalInjections ?? 0)}</span>
-                </div>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-gray-200/80 rounded-xl border border-gray-200/80 bg-gray-50/50 overflow-hidden">
+            {/* 1. Capital Put In */}
+            <div className="p-4">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500">
+                <span>Capital Put In</span>
+                <span
+                  title="Opening Capital + Cash deposits put into business wallets"
+                  className="text-gray-400 hover:text-gray-600 cursor-help"
+                >
+                  <InformationCircleIcon className="w-3.5 h-3.5" />
+                </span>
               </div>
+              {loading && !cap ? (
+                <div className="h-7 w-28 bg-gray-200/80 rounded-md animate-pulse mt-1.5" />
+              ) : (
+                <p className="text-2xl font-bold tracking-tight tabular-nums text-gray-900 mt-1">
+                  {formatCurrency(cap?.capitalPutIn ?? 0)}
+                </p>
+              )}
+              <p className="mt-1.5 text-xs text-gray-500 truncate" title={capitalPutInBreakdown}>
+                {capitalPutInBreakdown || '—'}
+              </p>
             </div>
 
-            <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-rose-700">
-                2. Less: Owner Drawings
-              </p>
-              <p className="text-2xl font-bold text-rose-700 mt-1">
-                − {formatCurrency(cap?.ownerDrawings ?? 0)}
-              </p>
-              <div className="mt-2 space-y-0.5 text-xs text-gray-600">
-                <div className="flex justify-between">
-                  <span>Personal Expenses (auto):</span>
-                  <span className="font-medium">{formatCurrency(cap?.personalExpenses ?? 0)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Owner Wallet Withdrawals:</span>
-                  <span className="font-medium">{formatCurrency(cap?.taggedOwnerWithdrawals ?? 0)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Historical Drawings:</span>
-                  <span className="font-medium">{formatCurrency(cap?.historicalDrawings ?? 0)}</span>
-                </div>
+            {/* 2. Owner Drawings */}
+            <div className="p-4">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500">
+                <span>Owner Drawings</span>
+                <span
+                  title="Personal expenses + owner wallet withdrawals + historical drawings (already deducted in wallet balances — not deducted twice)"
+                  className="text-gray-400 hover:text-gray-600 cursor-help"
+                >
+                  <InformationCircleIcon className="w-3.5 h-3.5" />
+                </span>
               </div>
+              {loading && !cap ? (
+                <div className="h-7 w-28 bg-gray-200/80 rounded-md animate-pulse mt-1.5" />
+              ) : (
+                <p className="text-2xl font-bold tracking-tight tabular-nums text-rose-600 mt-1">
+                  {(cap?.ownerDrawings ?? 0) > 0 ? '− ' : ''}
+                  {formatCurrency(cap?.ownerDrawings ?? 0)}
+                </p>
+              )}
+              <p className="mt-1.5 text-xs text-gray-500 truncate" title={drawingsBreakdown}>
+                {drawingsBreakdown || '—'}
+              </p>
             </div>
 
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
-                3. Net Owner Capital
-              </p>
-              <p className="text-2xl font-bold text-indigo-950 mt-1">
-                {formatCurrency(cap?.netOwnerCapital ?? 0)}
-              </p>
-              <p className="mt-2 text-xs text-gray-600">
-                Net owner money still left inside the business (Put In − Drawings).
+            {/* 3. Net Invested */}
+            <div className="p-4">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500">
+                <span>Net Invested</span>
+                <span
+                  title="Capital Put In minus Owner Drawings"
+                  className="text-gray-400 hover:text-gray-600 cursor-help"
+                >
+                  <InformationCircleIcon className="w-3.5 h-3.5" />
+                </span>
+              </div>
+              {loading && !cap ? (
+                <div className="h-7 w-28 bg-gray-200/80 rounded-md animate-pulse mt-1.5" />
+              ) : (
+                <p
+                  className={`text-2xl font-bold tracking-tight tabular-nums mt-1 ${
+                    (cap?.netOwnerCapital ?? 0) < 0 ? 'text-amber-700' : 'text-slate-900'
+                  }`}
+                >
+                  {formatCurrency(cap?.netOwnerCapital ?? 0)}
+                </p>
+              )}
+              <p className="mt-1.5 text-xs text-gray-500">
+                {(cap?.netOwnerCapital ?? 0) < 0
+                  ? 'Drawn above recorded capital'
+                  : 'Owner money in business'}
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-700">
-                4. Retained Business Growth
-              </p>
-              <p
-                className={`text-2xl font-bold mt-1 ${
-                  (cap?.retainedProfit ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                }`}
+            {/* 4. Business Growth */}
+            <div className="p-4 bg-white/80">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500">
+                <span>Business Growth</span>
+                <span
+                  title="Business Equity minus Net Invested — total wealth earned by the business above your recorded investment"
+                  className="text-gray-400 hover:text-gray-600 cursor-help"
+                >
+                  <InformationCircleIcon className="w-3.5 h-3.5" />
+                </span>
+              </div>
+              {loading && !cap ? (
+                <div className="h-7 w-32 bg-gray-200/80 rounded-md animate-pulse mt-1.5" />
+              ) : (
+                <p
+                  className={`text-2xl font-bold tracking-tight tabular-nums mt-1 ${
+                    (cap?.retainedProfit ?? 0) >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }`}
+                >
+                  {(cap?.retainedProfit ?? 0) >= 0 ? '+' : '−'}{' '}
+                  {formatCurrency(Math.abs(cap?.retainedProfit ?? 0))}
+                </p>
+              )}
+              <p className="mt-1.5 text-xs text-gray-500">Value earned above capital</p>
+            </div>
+          </div>
+
+          {needsOpeningCapitalHint && (
+            <div className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+              <span>
+                Starting cylinders &amp; stock aren&apos;t logged as Opening Capital yet, so Business Growth reflects total equity.
+              </span>
+              <button
+                type="button"
+                onClick={() => openModal('OPENING_CAPITAL')}
+                className="font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2 whitespace-nowrap"
               >
-                {(cap?.retainedProfit ?? 0) >= 0 ? '+' : '−'}{' '}
-                {formatCurrency(Math.abs(cap?.retainedProfit ?? 0))}
-              </p>
-              <p className="mt-2 text-xs text-gray-600">
-                Total Equity ({formatCurrency(calc?.totalEquity ?? 0)}) − Net Owner Capital.
-              </p>
+                Add Opening Capital →
+              </button>
             </div>
-          </div>
+          )}
 
-          <div className="rounded-xl bg-slate-900 text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-            <span className="text-slate-300">
-              Accounting Check: Net Owner Capital ({formatCurrency(cap?.netOwnerCapital ?? 0)}) + Retained Growth ({formatCurrency(cap?.retainedProfit ?? 0)})
-            </span>
-            <span className="font-bold">
-              = Total Equity {formatCurrency(calc?.totalEquity ?? 0)}
-            </span>
-          </div>
+          {calc && cap && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-0.5 text-xs text-gray-500 tabular-nums">
+              <span>
+                Net Invested ({formatCurrency(cap.netOwnerCapital)}) + Business Growth ({formatCurrency(cap.retainedProfit)}) = Business Equity ({formatCurrency(calc.totalEquity)})
+              </span>
+              {isBalanced && (
+                <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                  <CheckCircleIcon className="w-3.5 h-3.5" />
+                  Balanced
+                </span>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 

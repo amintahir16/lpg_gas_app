@@ -9,35 +9,7 @@ import { calculateGasLineProfit } from '@/lib/gas-profit';
 import { discountOnce } from '@/lib/b2b-bill-discount';
 import { isBalanceDiscountTransaction, balanceDiscountProfitDeduction } from '@/lib/b2b-balance-discount';
 import { getCapacityFromTypeString } from '@/lib/cylinder-utils';
-import { compareTransactionsNewestFirst } from '@/lib/transaction-display-sort';
-
-function saleBalanceImpact(transaction: {
-  voided: boolean;
-  paymentStatus: string | null;
-  unpaidAmount: { toString(): string } | null;
-  totalAmount: { toString(): string };
-  paidAmount?: { toString(): string } | null;
-}): number {
-  if (transaction.voided) return 0;
-  const totalAmount = parseFloat(transaction.totalAmount.toString());
-  if (transaction.paidAmount !== null && transaction.paidAmount !== undefined) {
-    const paid = parseFloat(transaction.paidAmount.toString());
-    return totalAmount - paid;
-  }
-  if (transaction.paymentStatus === 'FULLY_PAID') return 0;
-  if (transaction.unpaidAmount !== null && transaction.unpaidAmount !== undefined) {
-    return parseFloat(transaction.unpaidAmount.toString());
-  }
-  return totalAmount;
-}
-
-function creditBalanceImpact(transaction: {
-  voided: boolean;
-  totalAmount: { toString(): string };
-}): number {
-  const totalAmount = parseFloat(transaction.totalAmount.toString());
-  return transaction.voided ? 0 : -totalAmount;
-}
+import { computeB2bLedgerTimeline, normalizeZero } from '@/lib/b2b-ledger-timeline';
 
 export async function GET(
   request: NextRequest,
@@ -97,82 +69,8 @@ export async function GET(
       orderBy: { createdAt: 'asc' },
     });
 
-    const filterStart = startDate ? new Date(startDate) : null;
-    const filterEnd = endDate
-      ? (() => {
-          const d = new Date(endDate);
-          d.setHours(23, 59, 59, 999);
-          return d;
-        })()
-      : null;
-
-    const filteredTransactions = filterStart || filterEnd
-      ? leanTransactions.filter((t) => {
-          const d = new Date(t.date);
-          if (filterStart && d < filterStart) return false;
-          if (filterEnd && d > filterEnd) return false;
-          return true;
-        })
-      : leanTransactions;
-
-    let runningBalance = 0;
-    const allTransactionsWithBalance = leanTransactions.map((transaction) => {
-      let balanceImpact = 0;
-      switch (transaction.transactionType) {
-        case 'SALE':
-          balanceImpact = saleBalanceImpact(transaction);
-          break;
-        case 'PAYMENT':
-        case 'BUYBACK':
-        case 'ADJUSTMENT':
-        case 'CREDIT_NOTE':
-          balanceImpact = creditBalanceImpact(transaction);
-          break;
-        default:
-          balanceImpact = 0;
-      }
-      runningBalance += balanceImpact;
-      return { ...transaction, runningBalance, balanceImpact };
-    });
-
-    let startingBalance = 0;
-    if (filteredTransactions.length > 0 && (startDate || endDate)) {
-      const firstFilteredCreatedAt = filteredTransactions[0].createdAt;
-      startingBalance = allTransactionsWithBalance
-        .filter((t) => t.createdAt < firstFilteredCreatedAt)
-        .reduce((sum, t) => sum + (t.balanceImpact || 0), 0);
-    }
-
-    let currentBalance = startingBalance;
-    const filteredTransactionsWithBalance = filteredTransactions.map((transaction) => {
-      let balanceImpact = 0;
-      switch (transaction.transactionType) {
-        case 'SALE':
-          balanceImpact = saleBalanceImpact(transaction);
-          break;
-        case 'PAYMENT':
-        case 'BUYBACK':
-        case 'ADJUSTMENT':
-        case 'CREDIT_NOTE':
-          balanceImpact = creditBalanceImpact(transaction);
-          break;
-      }
-      currentBalance += balanceImpact;
-      return { ...transaction, runningBalance: currentBalance, balanceImpact };
-    });
-
-    const reversedTransactions = [...filteredTransactionsWithBalance].sort(
-      compareTransactionsNewestFirst
-    );
-    let displayBalance = currentBalance;
-
-    const displayTransactions = reversedTransactions.map((transaction) => {
-      displayBalance -= transaction.balanceImpact;
-      return {
-        ...transaction,
-        runningBalance: displayBalance + transaction.balanceImpact,
-      };
-    });
+    const timeline = computeB2bLedgerTimeline(leanTransactions, { startDate, endDate });
+    const displayTransactions = timeline.filteredNewestFirst;
 
     // Lifetime totals — sale profit needs line items only (not every page).
     let totalIn = 0;
@@ -283,7 +181,7 @@ export async function GET(
       totalProfit -= balanceDiscountProfitDeduction(transaction.totalAmount);
     });
 
-    const netBalance = -customer.ledgerBalance.toNumber();
+    const netBalance = normalizeZero(-customer.ledgerBalance.toNumber());
 
     const pageLean = displayTransactions.slice(skip, skip + limit);
     const pageIds = pageLean.map((t) => t.id);
@@ -304,7 +202,7 @@ export async function GET(
       };
     });
 
-    const total = filteredTransactions.length;
+    const total = timeline.filteredChronological.length;
     const pages = Math.ceil(total / limit);
 
     return NextResponse.json({

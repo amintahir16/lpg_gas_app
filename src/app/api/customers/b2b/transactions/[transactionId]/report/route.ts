@@ -10,10 +10,10 @@ import {
 import { adoptLegacyB2bCustomerIfNeeded, getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import {
   isOpeningBalanceTransaction,
-  isOpeningDuesSaleItem,
   isOpeningDuesTransaction,
   OPENING_DUES_REF,
 } from '@/lib/b2b-opening-entries';
+import { categorizeB2bReportItems } from '@/lib/b2b-ledger-timeline';
 import { isBalanceDiscountTransaction, BALANCE_DISCOUNT_REF } from '@/lib/b2b-balance-discount';
 import { formatPaymentMethodLabel } from '@/lib/payment-methods';
 import { billDiscountAmount } from '@/lib/b2b-bill-discount';
@@ -58,7 +58,7 @@ function formatTime(timeString?: string | Date | null): string {
 // Categorize items into Sale, Buyback, and Return
 function categorizeItems(
   items: any[],
-  transactionType: string,
+  _transactionType: string,
   isOpeningDues: boolean = false,
   transaction?: any,
 ): {
@@ -66,57 +66,10 @@ function categorizeItems(
   buybackItems: any[];
   returnItems: any[];
 } {
-  const saleItems: any[] = [];
-  const buybackItems: any[] = [];
-  const returnItems: any[] = [];
-
-  // Opening cylinder dues record cylinders already held by the customer
-  // (deliveries at price 0). Treat them all as deliveries, not empty returns.
-  if (isOpeningDues) {
-    return { saleItems: [...items], buybackItems, returnItems };
-  }
-
-  items.forEach(item => {
-    // Untagged zero-value SALE fallback (opening dues without notes marker)
-    if (isOpeningDuesSaleItem(transaction, item)) {
-      saleItems.push(item);
-      return;
-    }
-
-    const hasRegularPrice = item.pricePerItem && Number(item.pricePerItem) > 0;
-    const hasBuybackData = item.remainingKg && Number(item.remainingKg) > 0;
-    // Key check: buybackRate being SET (even if 0) indicates this is a buyback item
-    const hasBuybackRateSet = item.buybackRate !== null && item.buybackRate !== undefined;
-    const isExplicitEmptyReturn = item.returnedCondition === 'EMPTY';
-
-    // BUYBACK items: have buybackRate set (including 0%) - this is the definitive indicator
-    // A buyback with 0% rate still has buybackRate = 0, while sales have buybackRate = null
-    if (hasBuybackRateSet && !isExplicitEmptyReturn) {
-      buybackItems.push(item);
-    }
-    // SALE items: have a regular sale price AND no buyback rate set
-    else if (hasRegularPrice && !hasBuybackRateSet) {
-      saleItems.push(item);
-    }
-    // Empty returns: explicitly marked EMPTY, or cylinder with no sale price and no buyback
-    else if (
-      item.cylinderType &&
-      (isExplicitEmptyReturn || (!hasRegularPrice && !hasBuybackRateSet && !hasBuybackData))
-    ) {
-      returnItems.push(item);
-    }
-    // Professional Accessories (Vaporizers, etc.) - Catch all non-cylinder items
-    // This includes charged items (price > 0) AND free items (price = 0)
-    else if (!item.cylinderType) {
-      saleItems.push(item);
-    }
-    // Default to return items for cylinders
-    else if (item.cylinderType) {
-      returnItems.push(item);
-    }
-  });
-
-  return { saleItems, buybackItems, returnItems };
+  return categorizeB2bReportItems(
+    items,
+    isOpeningDues ? { ...transaction, notes: 'Opening Cylinder Dues' } : transaction,
+  );
 }
 
 // Determine transaction type badges to display
@@ -335,7 +288,8 @@ async function generatePDF(
     const qty = Number(item.quantity) || 1;
     const gasKg = item.remainingKg ? ` (${Number(item.remainingKg).toFixed(1)}kg gas)` : '';
     const label = `${qty}x ${itemName} - Buyback${gasKg}`;
-    const credit = Number(item.totalPrice) > 0 ? `-${formatCurrencyRs(Number(item.totalPrice))}` : 'Rs 0';
+    const buybackCreditVal = Number(item.totalPrice || item.buybackTotal) || 0;
+    const credit = buybackCreditVal > 0 ? `-${formatCurrencyRs(buybackCreditVal)}` : 'Rs 0';
 
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(194, 65, 12);
@@ -405,7 +359,7 @@ async function generatePDF(
   const totalAmountVal = Number(transaction.totalAmount || transaction.finalAmount || 0);
   const paidAmountVal = Number(transaction.paidAmount || (transaction.transactionType === 'PAYMENT' ? totalAmountVal : 0));
   const saleTotal = saleItems.reduce((sum, item) => sum + (Number(item.totalPrice) || 0), 0);
-  const buybackTotal = buybackItems.reduce((sum, item) => sum + (Number(item.totalPrice) || 0), 0);
+  const buybackTotal = buybackItems.reduce((sum, item) => sum + (Number(item.totalPrice || item.buybackTotal) || 0), 0);
   const discountTotal = billDiscountAmount(transaction.discountAmount);
 
   // Subtotal, buyback, and bill discount when they change the total
@@ -545,30 +499,17 @@ async function generatePDF(
 
   // Cylinder History / Holding Section
   if (cylinderStats && cylinderStats.size > 0) {
-    const historyData: any[] = [];
-    let hasAnyBuyback = false;
-
-    cylinderStats.forEach(stats => {
-      if (stats.buybackWeight > 0 || stats.buybackCredit > 0) {
-        hasAnyBuyback = true;
-      }
-    });
+    const historyData: string[][] = [];
 
     cylinderStats.forEach((stats, type) => {
       if (stats.delivered > 0 || stats.returned > 0 || stats.buyback > 0 || stats.held !== 0) {
         const typeName = formatB2bVariantKeyForReport(type, cylinderTypeMap);
-        const row = [
+        historyData.push([
           typeName,
           stats.delivered.toString(),
-          stats.returned.toString()
-        ];
-
-        if (hasAnyBuyback) {
-          row.push(stats.buybackWeight > 0 ? `${stats.buybackWeight.toFixed(1)}kg` : '-');
-        }
-
-        row.push(stats.held.toString());
-        historyData.push(row);
+          stats.returned.toString(),
+          stats.held.toString(),
+        ]);
       }
     });
 
@@ -584,20 +525,10 @@ async function generatePDF(
       doc.text('Cylinder History / Holding:', innerLeft, y);
       y += 3.5;
 
-      const historyHeader = ['Type', 'Delivered', 'Returned'];
-      if (hasAnyBuyback) {
-        historyHeader.push('Buyback Gas');
-      }
-      historyHeader.push('Holding');
+      const historyHeader = ['Type', 'Delivered', 'Returned', 'Holding'];
 
       const innerWidth = innerRight - innerLeft;
-      const columnStyles: any = hasAnyBuyback ? {
-        0: { halign: 'left', cellWidth: innerWidth * 0.38 },
-        1: { halign: 'center', cellWidth: innerWidth * 0.15 },
-        2: { halign: 'center', cellWidth: innerWidth * 0.15 },
-        3: { halign: 'center', cellWidth: innerWidth * 0.17 },
-        4: { halign: 'center', cellWidth: innerWidth * 0.15, fontStyle: 'bold', textColor: [243, 101, 35] }
-      } : {
+      const columnStyles: Parameters<typeof autoTable>[1]['columnStyles'] = {
         0: { halign: 'left', cellWidth: innerWidth * 0.46 },
         1: { halign: 'center', cellWidth: innerWidth * 0.18 },
         2: { halign: 'center', cellWidth: innerWidth * 0.18 },
@@ -759,8 +690,9 @@ export async function GET(
         if (item.remainingKg) {
           current.buybackWeight += Number(item.remainingKg) * qty;
         }
-        if (item.totalPrice) {
-          current.buybackCredit += Number(item.totalPrice);
+        const buybackCreditVal = Number(item.totalPrice || item.buybackTotal) || 0;
+        if (buybackCreditVal > 0) {
+          current.buybackCredit += buybackCreditVal;
         }
         cylinderStats.set(vk, current);
       });

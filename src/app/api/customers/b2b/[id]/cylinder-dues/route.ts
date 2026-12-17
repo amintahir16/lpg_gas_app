@@ -3,9 +3,53 @@ import { prisma } from '@/lib/prisma';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getCylinderTypeDisplayName, normalizeTypeName } from '@/lib/cylinder-utils';
-import { buildCylinderVariantKey, normalizeVariantTypeNameLower } from '@/lib/cylinder-variant-key';
+import {
+  buildCylinderVariantKey,
+  normalizeVariantTypeNameLower,
+  parseCylinderVariantKey,
+} from '@/lib/cylinder-variant-key';
+import {
+  b2bItemVariantKey,
+  formatB2bVariantKeyForReport,
+} from '@/lib/b2b-transaction-item-variant';
+import {
+  parseFilterEndDate,
+  parseFilterStartDate,
+} from '@/lib/b2b-ledger-timeline';
 import { adoptLegacyB2bCustomerIfNeeded, getActiveRegionId, regionScopedWhere } from '@/lib/region';
 import { prismaB2bCustomerHeldCylinderWhere } from '@/lib/b2b-customer-cylinder-location';
+
+function normalizeItemVariantKey(item: {
+  cylinderVariantKey?: string | null;
+  cylinderType?: string | null;
+}): string | null {
+  const rawKey = b2bItemVariantKey(item);
+  if (!rawKey) return null;
+  const parsed = parseCylinderVariantKey(rawKey);
+  if (!parsed) return rawKey;
+  return buildCylinderVariantKey({
+    cylinderType: parsed.cylinderType,
+    typeName: parsed.normalizedTypeNameLower,
+    capacity: parsed.capacity,
+  });
+}
+
+function formatCylinderDueDisplayName(params: {
+  cylinderType: string;
+  normalizedTypeNameLower: string | null;
+  capacity: number | null;
+}): string {
+  const normalizedTypeName = normalizeTypeName(params.normalizedTypeNameLower);
+  const trimmedTypeName = normalizedTypeName ? String(normalizedTypeName).trim() : '';
+
+  if (trimmedTypeName && trimmedTypeName !== '' && trimmedTypeName !== 'Cylinder') {
+    return `${trimmedTypeName} (${params.capacity !== null ? params.capacity : 'N/A'}kg)`;
+  }
+  if (params.capacity !== null) {
+    return `Cylinder (${params.capacity}kg)`;
+  }
+  return getCylinderTypeDisplayName(params.cylinderType);
+}
 
 export async function GET(
   request: NextRequest,
@@ -54,142 +98,135 @@ export async function GET(
       }
     });
 
-    // Buyback stats only — same rules as before (buybackRate set), but without
-    // loading every transaction + every line item for this customer.
+    // Non-voided buyback stats only, scoped by the same UTC-safe date filters used by ledger/PDF
     const transactionWhere: Record<string, unknown> = {
       customerId,
+      voided: false,
       ...regionScopedWhere(regionId),
     };
-    if (startDate || endDate) {
+    const filterStart = parseFilterStartDate(startDate);
+    const filterEnd = parseFilterEndDate(endDate);
+    if (filterStart || filterEnd) {
       const dateFilter: { gte?: Date; lte?: Date } = {};
-      if (startDate) {
-        dateFilter.gte = new Date(startDate);
-      }
-      if (endDate) {
-        const endDateObj = new Date(endDate);
-        endDateObj.setHours(23, 59, 59, 999);
-        dateFilter.lte = endDateObj;
-      }
+      if (filterStart) dateFilter.gte = filterStart;
+      if (filterEnd) dateFilter.lte = filterEnd;
       transactionWhere.date = dateFilter;
     }
 
     const buybackItems = await prisma.b2BTransactionItem.findMany({
       where: {
-        buybackRate: { not: null },
+        OR: [
+          { buybackRate: { not: null } },
+          { remainingKg: { gt: 0 } },
+          { buybackTotal: { gt: 0 } },
+        ],
         transaction: transactionWhere,
       },
       select: {
         cylinderType: true,
+        cylinderVariantKey: true,
         remainingKg: true,
         quantity: true,
         totalPrice: true,
+        buybackTotal: true,
+        buybackRate: true,
+        returnedCondition: true,
       },
     });
 
-    // Calculate cumulative stats per cylinder type (identical math to prior path)
+    // Aggregate buybacks strictly by canonical variantKey so same-capacity variants
+    // (e.g. Standard 15kg vs Other 15kg) never cross-contaminate or double-count.
     const cumulativeStats = new Map<string, { buybackWeight: number; buybackCredit: number }>();
 
     buybackItems.forEach((item) => {
-      if (!item.cylinderType) return;
-      const stats = cumulativeStats.get(item.cylinderType) || {
+      const hasBuybackData = Boolean(item.remainingKg && Number(item.remainingKg) > 0);
+      const hasBuybackTotal = Boolean(item.buybackTotal && Number(item.buybackTotal) > 0);
+      const hasBuybackRateSet = item.buybackRate !== null && item.buybackRate !== undefined;
+      const isExplicitEmptyReturn = item.returnedCondition === 'EMPTY';
+      const isBuyback = hasBuybackData || hasBuybackTotal || (hasBuybackRateSet && !isExplicitEmptyReturn);
+      if (!isBuyback) return;
+
+      const variantKey = normalizeItemVariantKey(item);
+      if (!variantKey) return;
+
+      const stats = cumulativeStats.get(variantKey) || {
         buybackWeight: 0,
         buybackCredit: 0,
       };
       const qty = item.quantity ? Number(item.quantity) : 0;
 
-      if (item.remainingKg) {
+      if (item.remainingKg && Number(item.remainingKg) > 0) {
         stats.buybackWeight += Number(item.remainingKg) * qty;
       }
-      if (item.totalPrice) {
-        stats.buybackCredit += Number(item.totalPrice);
+      const credit = Number(item.totalPrice || item.buybackTotal) || 0;
+      if (credit > 0) {
+        stats.buybackCredit += credit;
       }
 
-      cumulativeStats.set(item.cylinderType, stats);
+      cumulativeStats.set(variantKey, stats);
     });
 
-    // Process cylinder dues with proper display names (same logic as inventory stats)
-    const uniqueCombinations = [...new Set(
-      cylinderDues.map(stat => {
-        const normalizedTypeName = normalizeVariantTypeNameLower(stat.typeName) ?? 'null';
-        return `${stat.cylinderType}|||${stat.capacity?.toString() || 'null'}|||${normalizedTypeName}`;
-      })
-    )];
+    type ProcessedDue = {
+      cylinderType: string;
+      variantKey: string;
+      displayName: string;
+      count: number;
+      buybackWeight: number;
+      buybackCredit: number;
+    };
 
-    // Ensure we include cylinder types that had buybacks but might not be currently "WITH_CUSTOMER"
-    cumulativeStats.forEach((_, cylinderType) => {
-      const exists = cylinderDues.some(d => d.cylinderType === cylinderType);
-      if (!exists) {
-        uniqueCombinations.push(`${cylinderType}|||null|||null`);
-      }
-    });
+    const duesMap = new Map<string, ProcessedDue>();
 
-    const finalUniqueCombinations = [...new Set(uniqueCombinations)];
-
-    const processedDues = finalUniqueCombinations.map(combination => {
-      const [type, capacityStr, normalizedTypeNameLower] = combination.split('|||');
-      const capacity = capacityStr !== 'null' ? parseFloat(capacityStr) : null;
-      const normalizedTypeNameLowercase = normalizeVariantTypeNameLower(normalizedTypeNameLower);
-
-      // Find all dues for this combination
-      const duesForCombination = cylinderDues.filter(stat => {
-        const statCapacityStr = stat.capacity?.toString() || 'null';
-        const statTypeNameLower = normalizeVariantTypeNameLower(stat.typeName);
-        return (
-          stat.cylinderType === type &&
-          statCapacityStr === capacityStr &&
-          statTypeNameLower === normalizedTypeNameLowercase
-        );
-      });
-
-      const totalCount = duesForCombination.reduce((sum, stat) => sum + stat._count.id, 0);
-
-      // Get cumulative stats for this type
-      const stats = cumulativeStats.get(type) || { buybackWeight: 0, buybackCredit: 0 };
-
-      // Display logic
-      let displayType: string;
-      const normalizedTypeName = normalizeTypeName(normalizedTypeNameLowercase);
-      const trimmedTypeName = normalizedTypeName ? String(normalizedTypeName).trim() : '';
-
-      if (trimmedTypeName && trimmedTypeName !== '' && trimmedTypeName !== 'Cylinder') {
-        displayType = `${trimmedTypeName} (${capacity !== null ? capacity : 'N/A'}kg)`;
-      } else if (capacity !== null) {
-        displayType = `Cylinder (${capacity}kg)`;
-      } else {
-        displayType = getCylinderTypeDisplayName(type);
-      }
-
+    for (const stat of cylinderDues) {
+      const capacity =
+        stat.capacity !== null && stat.capacity !== undefined ? Number(stat.capacity) : null;
+      const normalizedTypeNameLower = normalizeVariantTypeNameLower(stat.typeName);
       const variantKey = buildCylinderVariantKey({
-        cylinderType: type,
-        typeName: normalizedTypeNameLowercase,
+        cylinderType: stat.cylinderType,
+        typeName: normalizedTypeNameLower,
         capacity,
       });
 
-      return {
-        cylinderType: type,
-        variantKey,
-        displayName: displayType,
-        count: totalCount,
-        buybackWeight: stats.buybackWeight,
-        buybackCredit: stats.buybackCredit
-      };
-    });
-
-    // Deduplicate by variantKey (same typeName+capacity+cylinderType), never by label alone
-    const uniqueDuesMap = new Map<string, typeof processedDues[0] & { variantKey?: string }>();
-    processedDues.forEach(due => {
-      const key = due.variantKey;
-      if (!uniqueDuesMap.has(key)) {
-        uniqueDuesMap.set(key, due);
+      const existing = duesMap.get(variantKey);
+      if (existing) {
+        existing.count += stat._count.id;
       } else {
-        const existing = uniqueDuesMap.get(key)!;
-        existing.count += due.count;
-        existing.buybackWeight += due.buybackWeight;
-        existing.buybackCredit += due.buybackCredit;
+        duesMap.set(variantKey, {
+          cylinderType: stat.cylinderType,
+          variantKey,
+          displayName: formatCylinderDueDisplayName({
+            cylinderType: stat.cylinderType,
+            normalizedTypeNameLower,
+            capacity,
+          }),
+          count: stat._count.id,
+          buybackWeight: 0,
+          buybackCredit: 0,
+        });
+      }
+    }
+
+    // Attach each variant's buyback stats exactly once, and create a count=0 entry
+    // for variants that had buybacks but currently have 0 cylinders held.
+    cumulativeStats.forEach((stats, variantKey) => {
+      const existing = duesMap.get(variantKey);
+      if (existing) {
+        existing.buybackWeight += stats.buybackWeight;
+        existing.buybackCredit += stats.buybackCredit;
+      } else {
+        const parsed = parseCylinderVariantKey(variantKey);
+        duesMap.set(variantKey, {
+          cylinderType: parsed?.cylinderType || variantKey,
+          variantKey,
+          displayName: formatB2bVariantKeyForReport(variantKey),
+          count: 0,
+          buybackWeight: stats.buybackWeight,
+          buybackCredit: stats.buybackCredit,
+        });
       }
     });
 
-    const dues = Array.from(uniqueDuesMap.values());
+    const dues = Array.from(duesMap.values());
     dues.sort((a, b) => a.displayName.localeCompare(b.displayName));
 
     return NextResponse.json({

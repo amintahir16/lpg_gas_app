@@ -683,12 +683,13 @@ export default function B2BCustomerDetailPage() {
   };
 
   const formatCurrency = (amount: number) => {
+    const normalized = Math.round(amount) === 0 ? 0 : amount;
     return new Intl.NumberFormat('en-PK', {
       style: 'currency',
       currency: 'PKR',
       minimumFractionDigits: 0,
       maximumFractionDigits: 0,
-    }).format(amount);
+    }).format(normalized);
   };
 
   const formatDate = (dateString: string) => {
@@ -4094,13 +4095,18 @@ export default function B2BCustomerDetailPage() {
                     <td className={`px-6 py-4 whitespace-nowrap text-sm font-semibold ${(() => {
                       // runningBalance from API is positive when customer owes (Sales - Payments)
                       // We negate it for display, so negative = customer owes (red)
-                      const netBalance = -(transaction.runningBalance || 0);
+                      const rawBalance = -(transaction.runningBalance || 0);
+                      const netBalance = Math.round(rawBalance) === 0 ? 0 : rawBalance;
                       if (netBalance < 0) return 'text-red-600'; // Customer owes you
                       if (netBalance > 0) return 'text-green-600'; // Customer has credit
                       return 'text-gray-900'; // Balance settled (black)
                     })()
                       }`}>
-                      {formatCurrency(-(transaction.runningBalance || 0))}
+                      {(() => {
+                        const rawBalance = -(transaction.runningBalance || 0);
+                        const netBalance = Math.round(rawBalance) === 0 ? 0 : rawBalance;
+                        return formatCurrency(netBalance);
+                      })()}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
                       <Button
