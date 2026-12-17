@@ -50,7 +50,7 @@ import {
 import { sharePdfFromUrl, downloadPdfBlob } from '@/lib/sharePdf';
 import { PAYMENT_METHOD_OPTIONS, formatPaymentMethodLabel } from '@/lib/payment-methods';
 import { usePaymentWallets } from '@/hooks/usePaymentWallets';
-import { useConfirmDialog } from '@/hooks/useConfirmDialog';
+import { UndoTransactionModal } from '@/components/customers/UndoTransactionModal';
 import { CustomerDetailSkeleton } from '@/components/skeletons';
 import {
   canUndoTransaction,
@@ -150,7 +150,6 @@ interface CustomerLedgerResponse {
 }
 
 export default function B2BCustomerDetailPage() {
-  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const router = useRouter();
   const params = useParams();
   const customerId = params.id as string;
@@ -227,6 +226,9 @@ export default function B2BCustomerDetailPage() {
   const [showTransactionDetail, setShowTransactionDetail] = useState(false);
   const [loadingTransaction, setLoadingTransaction] = useState(false);
   const [undoingTransaction, setUndoingTransaction] = useState(false);
+  const [showUndoModal, setShowUndoModal] = useState(false);
+  const [undoReason, setUndoReason] = useState('');
+  const [undoError, setUndoError] = useState<string | null>(null);
   // Ticks so the undo button locks on screen when the 24h window closes.
   const [now, setNow] = useState(() => Date.now());
 
@@ -1852,6 +1854,49 @@ export default function B2BCustomerDetailPage() {
       setClearRecordsError(err instanceof Error ? err.message : 'Failed to clear customer records');
     } finally {
       setClearingRecords(false);
+    }
+  };
+
+  const handleConfirmUndoTransaction = async () => {
+    if (!selectedTransaction) return;
+    const reason = undoReason.trim();
+    if (!reason) {
+      setUndoError('Please provide a reason for undoing this transaction.');
+      return;
+    }
+
+    setUndoingTransaction(true);
+    setUndoError(null);
+    try {
+      const response = await fetch(
+        `/api/customers/b2b/transactions/${selectedTransaction.id}/undo`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ reason }),
+        }
+      );
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Failed to undo transaction');
+      }
+
+      setShowUndoModal(false);
+      setUndoReason('');
+      setUndoError(null);
+      setShowTransactionDetail(false);
+      setSelectedTransaction(null);
+      await fetchCustomerLedger({ forceDues: true });
+    } catch (err) {
+      console.error('Error undoing transaction:', err);
+      setUndoError(
+        err instanceof Error ? err.message : 'Failed to undo transaction. Please try again.'
+      );
+    } finally {
+      setUndoingTransaction(false);
     }
   };
 
@@ -4312,175 +4357,124 @@ export default function B2BCustomerDetailPage() {
 
       {/* Transaction Detail Modal */}
       {showTransactionDetail && selectedTransaction && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-10 mx-auto p-5 border w-11/12 max-w-5xl shadow-lg rounded-md bg-white">
-            <div className="mt-3">
-              {/* Header with buttons — on mobile the actions stack above the title */}
-              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
-                <h3 className="text-lg font-semibold text-gray-900">
-                  Transaction Details - {selectedTransaction.billSno}
-                </h3>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        const response = await fetch(`/api/customers/b2b/transactions/${selectedTransaction.id}/report`);
-                        if (response.ok) {
-                          const blob = await response.blob();
-                          await downloadPdfBlob(blob, `Transaction-${selectedTransaction.billSno}.pdf`);
-                        } else {
-                          alert('Failed to download transaction report');
-                        }
-                      } catch (err) {
-                        console.error('Error downloading report:', err);
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-xl bg-white shadow-2xl border border-gray-200 overflow-hidden">
+            {/* Compact Fixed Header — on mobile the actions stack above the title */}
+            <div className="px-4 py-2.5 border-b border-gray-200 bg-slate-50/70 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between shrink-0">
+              <h3 className="text-sm sm:text-base font-semibold text-gray-900">
+                Transaction Details - {selectedTransaction.billSno}
+              </h3>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      const response = await fetch(`/api/customers/b2b/transactions/${selectedTransaction.id}/report`);
+                      if (response.ok) {
+                        const blob = await response.blob();
+                        await downloadPdfBlob(blob, `Transaction-${selectedTransaction.billSno}.pdf`);
+                      } else {
                         alert('Failed to download transaction report');
                       }
-                    }}
-                    className="flex items-center gap-2"
-                  >
-                    <DocumentArrowDownIcon className="w-4 h-4" />
-                    Download Transaction
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleShareTransaction}
-                    disabled={sharingTransaction}
-                    className="flex items-center gap-2"
-                    title="Share transaction PDF (WhatsApp, Email, ...)"
-                  >
-                    {sharingTransaction ? (
-                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-gray-600"></div>
-                    ) : (
-                      <ShareIcon className="w-4 h-4" />
-                    )}
-                  </Button>
-                  {!selectedTransaction.voided && (() => {
-                    const createdAt = selectedTransaction.createdAt || selectedTransaction.date;
-                    const userRole = session?.user?.role;
-                    const undoAllowed = canUndoTransaction(createdAt, {
-                      now,
-                      role: userRole,
-                    });
-                    if (!undoAllowed) {
-                      return (
-                        <span
-                          title={TRANSACTION_UNDO_WINDOW_MESSAGE}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-gray-400 border border-gray-200 rounded-lg bg-gray-50"
-                        >
-                          <LockClosedIcon className="w-3.5 h-3.5" />
-                          Undo Locked
-                        </span>
-                      );
+                    } catch (err) {
+                      console.error('Error downloading report:', err);
+                      alert('Failed to download transaction report');
                     }
-                    const countdown =
-                      userRole === 'SUPER_ADMIN'
-                        ? ''
-                        : formatTransactionUndoWindowRemaining(
-                          transactionUndoWindowRemainingMs(createdAt, now)
-                        );
-                    return (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={async () => {
-                          const confirmed = await confirm({
-                            title: 'Undo transaction',
-                            description:
-                              `Are you sure you want to undo this transaction?\n\n` +
-                              `This will:\n` +
-                              `- Reverse all balance changes\n` +
-                              `- Return inventory items\n` +
-                              `- Update cylinder counts\n\n` +
-                              `Transaction: ${selectedTransaction.billSno}\n` +
-                              `Type: ${selectedTransaction.transactionType}\n` +
-                              `Amount: ${formatCurrency(selectedTransaction.totalAmount)}\n\n` +
-                              `This action cannot be undone.`,
-                            confirmLabel: 'OK',
-                            cancelLabel: 'Cancel',
-                            variant: 'destructive',
-                          });
-
-                          if (!confirmed) return;
-
-                          // prompt() returns null when Cancel is pressed — abort undo.
-                          // Empty string means OK with no reason (reason is optional).
-                          const reasonInput = window.prompt(
-                            'Please provide a reason for undoing this transaction (optional):'
-                          );
-                          if (reasonInput === null) return;
-                          const reason = reasonInput.trim() || undefined;
-
-                          try {
-                            setUndoingTransaction(true);
-                            const response = await fetch(`/api/customers/b2b/transactions/${selectedTransaction.id}/undo`, {
-                              method: 'POST',
-                              headers: {
-                                'Content-Type': 'application/json',
-                              },
-                              body: JSON.stringify({ reason })
-                            });
-
-                            if (response.ok) {
-                              alert('Transaction successfully undone. All changes have been reversed.');
-                              setShowTransactionDetail(false);
-                              setSelectedTransaction(null);
-                              // Refresh customer ledger and cylinder dues atomically
-                              await fetchCustomerLedger({ forceDues: true });
-                            } else {
-                              const errorData = await response.json();
-                              alert(`Failed to undo transaction: ${errorData.error || 'Unknown error'}`);
-                            }
-                          } catch (err) {
-                            console.error('Error undoing transaction:', err);
-                            alert('Failed to undo transaction. Please try again.');
-                          } finally {
-                            setUndoingTransaction(false);
-                          }
-                        }}
-                        disabled={undoingTransaction}
-                        title={countdown || undefined}
-                        className="flex items-center gap-2 hover:bg-red-50 hover:border-red-300 hover:text-red-600"
-                      >
-                        <ArrowPathIcon className="w-4 h-4" />
-                        {undoingTransaction ? 'Undoing...' : 'Undo Transaction'}
-                      </Button>
-                    );
-                  })()}
-                  {selectedTransaction.voided && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-red-400 border border-red-100 rounded-lg bg-red-50">
-                      Already Voided
-                    </span>
+                  }}
+                  className="h-8 px-2.5 text-xs flex items-center gap-1.5"
+                >
+                  <DocumentArrowDownIcon className="w-3.5 h-3.5" />
+                  Download Transaction
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleShareTransaction}
+                  disabled={sharingTransaction}
+                  className="h-8 px-2.5 text-xs flex items-center gap-1.5"
+                  title="Share transaction PDF (WhatsApp, Email, ...)"
+                >
+                  {sharingTransaction ? (
+                    <div className="animate-spin rounded-full h-3.5 w-3.5 border-b-2 border-gray-600"></div>
+                  ) : (
+                    <ShareIcon className="w-3.5 h-3.5" />
                   )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setShowTransactionDetail(false);
-                      setSelectedTransaction(null);
-                    }}
-                  >
-                    <XMarkIcon className="w-5 h-5" />
-                  </Button>
-                </div>
+                </Button>
+                {!selectedTransaction.voided && (() => {
+                  const createdAt = selectedTransaction.createdAt || selectedTransaction.date;
+                  const userRole = session?.user?.role;
+                  const undoAllowed = canUndoTransaction(createdAt, {
+                    now,
+                    role: userRole,
+                  });
+                  if (!undoAllowed) {
+                    return (
+                      <span
+                        title={TRANSACTION_UNDO_WINDOW_MESSAGE}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400 border border-gray-200 rounded-lg bg-gray-50"
+                      >
+                        <LockClosedIcon className="w-3.5 h-3.5" />
+                        Undo Locked
+                      </span>
+                    );
+                  }
+                  const countdown =
+                    userRole === 'SUPER_ADMIN'
+                      ? ''
+                      : formatTransactionUndoWindowRemaining(
+                        transactionUndoWindowRemainingMs(createdAt, now)
+                      );
+                  return (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setUndoReason('');
+                        setUndoError(null);
+                        setShowUndoModal(true);
+                      }}
+                      disabled={undoingTransaction}
+                      title={countdown || undefined}
+                      className="h-8 px-2.5 text-xs flex items-center gap-1.5 hover:bg-red-50 hover:border-red-300 hover:text-red-600"
+                    >
+                      <ArrowPathIcon className="w-3.5 h-3.5" />
+                      {undoingTransaction ? 'Undoing...' : 'Undo Transaction'}
+                    </Button>
+                  );
+                })()}
+                {selectedTransaction.voided && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-red-400 border border-red-100 rounded-lg bg-red-50">
+                    Already Voided
+                  </span>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-8 p-0"
+                  onClick={() => {
+                    setShowTransactionDetail(false);
+                    setSelectedTransaction(null);
+                  }}
+                >
+                  <XMarkIcon className="w-4 h-4" />
+                </Button>
               </div>
+            </div>
 
+            <div className="p-4 space-y-3 overflow-y-auto">
               {loadingTransaction ? (
-                <div className="text-center py-8">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto"></div>
-                  <p className="mt-2 text-gray-600">Loading transaction details...</p>
+                <div className="text-center py-6">
+                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600 mx-auto"></div>
+                  <p className="mt-2 text-xs text-gray-600">Loading transaction details...</p>
                 </div>
               ) : (
-                <div className="space-y-6">
-                  {/* Transaction Info */}
-                  <Card className="border-0 shadow-sm bg-white/80 backdrop-blur-sm">
-
-                    <CardContent className="grid grid-cols-2 gap-4">
-
-                      <div>
-                        <p className="text-sm text-gray-600">Transaction Type</p>
+                <>
+                  {/* Compact Transaction Info */}
+                  <div className="rounded-lg border border-gray-200 bg-slate-50/60 p-3 space-y-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2">
+                      <div className="col-span-2">
+                        <p className="text-[11px] font-medium text-gray-500">Transaction Type</p>
                         {(() => {
                           // Categorize items to show appropriate badges
                           const saleItems = selectedTransaction.items?.filter((item: any) =>
@@ -4498,26 +4492,26 @@ export default function B2BCustomerDetailPage() {
                           const hasEmptyReturns = emptyReturnItems.length > 0;
 
                           return (
-                            <div className="flex flex-wrap gap-1 mt-1">
+                            <div className="flex flex-wrap gap-1 mt-0.5">
                               {selectedTransaction.transactionType === 'SALE' && hasSales && (
-                                <Badge variant="success">SALE</Badge>
+                                <Badge variant="success" className="text-[10px] px-1.5 py-0.5">SALE</Badge>
                               )}
                               {selectedTransaction.transactionType === 'PAYMENT' && (
-                                <Badge variant="info">PAYMENT</Badge>
+                                <Badge variant="info" className="text-[10px] px-1.5 py-0.5">PAYMENT</Badge>
                               )}
                               {isBalanceDiscountTransaction(selectedTransaction) && (
-                                <Badge variant="success">DISCOUNT</Badge>
+                                <Badge variant="success" className="text-[10px] px-1.5 py-0.5">DISCOUNT</Badge>
                               )}
                               {(selectedTransaction.transactionType === 'BUYBACK' || hasBuyback) && hasBuyback && (
-                                <Badge variant="warning">BUYBACK</Badge>
+                                <Badge variant="warning" className="text-[10px] px-1.5 py-0.5">BUYBACK</Badge>
                               )}
                               {(selectedTransaction.transactionType === 'RETURN_EMPTY' || hasEmptyReturns) && hasEmptyReturns && (
-                                <Badge variant="default">RETURN</Badge>
+                                <Badge variant="default" className="text-[10px] px-1.5 py-0.5">RETURN</Badge>
                               )}
                               {!hasSales && !hasBuyback && !hasEmptyReturns && selectedTransaction.transactionType !== 'PAYMENT' && !isBalanceDiscountTransaction(selectedTransaction) && (
-                                <Badge variant="secondary">{selectedTransaction.transactionType}</Badge>
+                                <Badge variant="secondary" className="text-[10px] px-1.5 py-0.5">{selectedTransaction.transactionType}</Badge>
                               )}
-                              {selectedTransaction.voided && <Badge variant="destructive">VOIDED</Badge>}
+                              {selectedTransaction.voided && <Badge variant="destructive" className="text-[10px] px-1.5 py-0.5">VOIDED</Badge>}
 
                               {selectedTransaction.transactionType === 'SALE' && selectedTransaction.paymentStatus && (
                                 <Badge
@@ -4526,7 +4520,7 @@ export default function B2BCustomerDetailPage() {
                                       selectedTransaction.paymentStatus === 'PARTIAL' ? 'warning' :
                                         'destructive') as 'success' | 'warning' | 'destructive'
                                   }
-                                  className="text-xs"
+                                  className="text-[10px] px-1.5 py-0.5"
                                 >
                                   {selectedTransaction.paymentStatus === 'FULLY_PAID' ? 'Paid' :
                                     selectedTransaction.paymentStatus === 'PARTIAL' ? 'Partial' :
@@ -4538,32 +4532,32 @@ export default function B2BCustomerDetailPage() {
                         })()}
                       </div>
                       <div>
-                        <p className="text-sm text-gray-600">Date</p>
-                        <p className="font-semibold text-gray-900" suppressHydrationWarning>
+                        <p className="text-[11px] font-medium text-gray-500">Date</p>
+                        <p className="text-xs font-semibold text-gray-900" suppressHydrationWarning>
                           {formatDate(selectedTransaction.date)}
                         </p>
                       </div>
                       <div>
-                        <p className="text-sm text-gray-600">Time</p>
-                        <p className="font-semibold text-gray-900" suppressHydrationWarning>
+                        <p className="text-[11px] font-medium text-gray-500">Time</p>
+                        <p className="text-xs font-semibold text-gray-900" suppressHydrationWarning>
                           {formatTime(selectedTransaction.time)}
                         </p>
                       </div>
                       {billDiscountAmount(selectedTransaction.discountAmount) > 0 && (
                         <div>
-                          <p className="text-sm text-gray-600">Discount</p>
-                          <p className="font-semibold text-emerald-700">-{formatCurrency(billDiscountAmount(selectedTransaction.discountAmount))}</p>
+                          <p className="text-[11px] font-medium text-gray-500">Discount</p>
+                          <p className="text-xs font-semibold text-emerald-700">-{formatCurrency(billDiscountAmount(selectedTransaction.discountAmount))}</p>
                         </div>
                       )}
                       <div>
-                        <p className="text-sm text-gray-600">Total Amount</p>
-                        <p className="font-semibold text-gray-900">{formatCurrency(selectedTransaction.totalAmount)}</p>
+                        <p className="text-[11px] font-medium text-gray-500">Total Amount</p>
+                        <p className="text-xs font-semibold text-gray-900">{formatCurrency(selectedTransaction.totalAmount)}</p>
                       </div>
                       {selectedTransaction.transactionType === 'SALE' && (
                         <>
                           <div>
-                            <p className="text-sm text-gray-600">Paid Amount</p>
-                            <p className="font-semibold text-green-600">{formatCurrency(Number(selectedTransaction.paidAmount || 0))}</p>
+                            <p className="text-[11px] font-medium text-gray-500">Paid Amount</p>
+                            <p className="text-xs font-semibold text-green-600">{formatCurrency(Number(selectedTransaction.paidAmount || 0))}</p>
                           </div>
                           {(() => {
                             const paid = Number(selectedTransaction.paidAmount || 0);
@@ -4578,14 +4572,14 @@ export default function B2BCustomerDetailPage() {
                               <>
                                 {unpaid > 0 && (
                                   <div>
-                                    <p className="text-sm text-gray-600">Unpaid Amount</p>
-                                    <p className="font-semibold text-red-600">{formatCurrency(unpaid)}</p>
+                                    <p className="text-[11px] font-medium text-gray-500">Unpaid Amount</p>
+                                    <p className="text-xs font-semibold text-red-600">{formatCurrency(unpaid)}</p>
                                   </div>
                                 )}
                                 {credit > 0 && (
                                   <div>
-                                    <p className="text-sm text-gray-600">Credit Added</p>
-                                    <p className="font-semibold text-green-600">+{formatCurrency(credit)}</p>
+                                    <p className="text-[11px] font-medium text-gray-500">Credit Added</p>
+                                    <p className="text-xs font-semibold text-green-600">+{formatCurrency(credit)}</p>
                                   </div>
                                 )}
                               </>
@@ -4593,8 +4587,8 @@ export default function B2BCustomerDetailPage() {
                           })()}
                           {selectedTransaction.paymentMethod && (
                             <div>
-                              <p className="text-sm text-gray-600">Payment Method</p>
-                              <p className="font-semibold text-gray-900">{formatPaymentMethodLabel(selectedTransaction.paymentMethod)}</p>
+                              <p className="text-[11px] font-medium text-gray-500">Payment Method</p>
+                              <p className="text-xs font-semibold text-gray-900">{formatPaymentMethodLabel(selectedTransaction.paymentMethod)}</p>
                             </div>
                           )}
                         </>
@@ -4604,32 +4598,36 @@ export default function B2BCustomerDetailPage() {
                         if (!ref || ref === OPENING_DUES_REF || ref === BALANCE_DISCOUNT_REF) return null;
                         return (
                           <div>
-                            <p className="text-sm text-gray-600">Reference</p>
-                            <p className="font-semibold text-gray-900">{ref}</p>
+                            <p className="text-[11px] font-medium text-gray-500">Reference</p>
+                            <p className="text-xs font-semibold text-gray-900">{ref}</p>
                           </div>
                         );
                       })()}
-                      {selectedTransaction.notes && (
-                        <div className="col-span-2">
-                          <p className="text-sm text-gray-600">Notes</p>
-                          <p className="font-semibold text-gray-900">{selectedTransaction.notes}</p>
-                        </div>
-                      )}
-                      {selectedTransaction.voided && selectedTransaction.voidReason && (
-                        <div className="col-span-2">
-                          <p className="text-sm text-red-600">Void Reason</p>
-                          <p className="font-semibold text-red-600">{selectedTransaction.voidReason}</p>
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
+                    </div>
+                    {(selectedTransaction.notes || (selectedTransaction.voided && selectedTransaction.voidReason)) && (
+                      <div className="pt-2 border-t border-gray-200/80 space-y-1.5">
+                        {selectedTransaction.notes && (
+                          <div>
+                            <p className="text-[11px] font-medium text-gray-500">Notes</p>
+                            <p className="text-xs font-semibold text-gray-900">{selectedTransaction.notes}</p>
+                          </div>
+                        )}
+                        {selectedTransaction.voided && selectedTransaction.voidReason && (
+                          <div className="rounded-md bg-red-50/80 border border-red-200/70 px-2.5 py-1.5">
+                            <p className="text-[11px] font-medium text-red-600">Void Reason</p>
+                            <p className="text-xs font-semibold text-red-700">{selectedTransaction.voidReason}</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
                   {/* Items Table - Grouped by Category */}
-                  <Card className="border-0 shadow-sm bg-white/80 backdrop-blur-sm">
-                    <CardHeader>
-                      <CardTitle className="text-lg font-semibold text-gray-900">Transaction Items</CardTitle>
-                    </CardHeader>
-                    <CardContent>
+                  <div className="rounded-lg border border-gray-200 bg-white overflow-hidden">
+                    <div className="px-3 py-2 border-b border-gray-100 bg-slate-50/50">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-700">Transaction Items</h4>
+                    </div>
+                    <div className="p-3">
                       {selectedTransaction.items && selectedTransaction.items.length > 0 ? (
                         (() => {
                           // Categorize items
@@ -4648,28 +4646,28 @@ export default function B2BCustomerDetailPage() {
                           const discountTotal = billDiscountAmount(selectedTransaction.discountAmount);
 
                           return (
-                            <div className="space-y-4">
+                            <div className="space-y-3">
                               {/* SALE ITEMS */}
                               {saleItems.length > 0 && (
                                 <div>
-                                  <div className="flex items-center gap-2 mb-2">
-                                    <Badge variant="success" className="text-xs">SOLD</Badge>
-                                    <span className="text-sm font-medium text-gray-700">{saleItems.length} item(s)</span>
+                                  <div className="flex items-center gap-1.5 mb-1.5">
+                                    <Badge variant="success" className="text-[10px] px-1.5 py-0.5">SOLD</Badge>
+                                    <span className="text-xs font-medium text-gray-700">{saleItems.length} item(s)</span>
                                   </div>
-                                  <div className="overflow-x-auto border border-green-200 rounded-lg">
+                                  <div className="overflow-x-auto border border-green-200 rounded-md">
                                     <table className="w-full border-collapse">
                                       <thead>
                                         <tr className="bg-green-50">
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-green-700 uppercase">Item</th>
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-green-700 uppercase">Qty</th>
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-green-700 uppercase">Price/Unit</th>
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-green-700 uppercase">Total</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-green-700 uppercase">Item</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-green-700 uppercase">Qty</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-green-700 uppercase">Price/Unit</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-green-700 uppercase">Total</th>
                                         </tr>
                                       </thead>
                                       <tbody>
                                         {saleItems.map((item: any, index: number) => (
                                           <tr key={`sale-${index}`} className="border-t border-green-100">
-                                            <td className="px-4 py-2 text-sm text-gray-900">
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-900">
                                               {(() => {
                                                 let displayName = getTransactionItemDisplayName(item);
                                                 // Vaporizer specific logic
@@ -4694,14 +4692,14 @@ export default function B2BCustomerDetailPage() {
                                                 return displayName;
                                               })()}
                                             </td>
-                                            <td className="px-4 py-2 text-sm text-gray-700">{Number(item.quantity)}</td>
-                                            <td className="px-4 py-2 text-sm text-gray-700">{formatCurrency(Number(item.pricePerItem))}</td>
-                                            <td className="px-4 py-2 text-sm font-semibold text-gray-900">{formatCurrency(Number(item.totalPrice))}</td>
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-700">{Number(item.quantity)}</td>
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-700">{formatCurrency(Number(item.pricePerItem))}</td>
+                                            <td className="px-2.5 py-1.5 text-xs font-semibold text-gray-900">{formatCurrency(Number(item.totalPrice))}</td>
                                           </tr>
                                         ))}
                                         <tr className="bg-green-50 font-semibold">
-                                          <td colSpan={3} className="px-4 py-2 text-right text-sm text-green-800">Subtotal:</td>
-                                          <td className="px-4 py-2 text-sm text-green-800">{formatCurrency(saleTotal)}</td>
+                                          <td colSpan={3} className="px-2.5 py-1.5 text-right text-xs text-green-800">Subtotal:</td>
+                                          <td className="px-2.5 py-1.5 text-xs text-green-800">{formatCurrency(saleTotal)}</td>
                                         </tr>
                                       </tbody>
                                     </table>
@@ -4712,35 +4710,35 @@ export default function B2BCustomerDetailPage() {
                               {/* BUYBACK ITEMS */}
                               {buybackItems.length > 0 && (
                                 <div>
-                                  <div className="flex items-center gap-2 mb-2">
-                                    <Badge variant="warning" className="text-xs">BUYBACK</Badge>
-                                    <span className="text-sm font-medium text-gray-700">{buybackItems.length} cylinder(s)</span>
-                                    <span className="text-sm text-orange-600">(Credit to customer)</span>
+                                  <div className="flex items-center gap-1.5 mb-1.5">
+                                    <Badge variant="warning" className="text-[10px] px-1.5 py-0.5">BUYBACK</Badge>
+                                    <span className="text-xs font-medium text-gray-700">{buybackItems.length} cylinder(s)</span>
+                                    <span className="text-xs text-orange-600">(Credit to customer)</span>
                                   </div>
-                                  <div className="overflow-x-auto border border-orange-200 rounded-lg">
+                                  <div className="overflow-x-auto border border-orange-200 rounded-md">
                                     <table className="w-full border-collapse">
                                       <thead>
                                         <tr className="bg-orange-50">
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-orange-700 uppercase">Cylinder</th>
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-orange-700 uppercase">Qty</th>
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-orange-700 uppercase">Remaining Gas</th>
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-orange-700 uppercase">Rate</th>
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-orange-700 uppercase">Credit</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-orange-700 uppercase">Cylinder</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-orange-700 uppercase">Qty</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-orange-700 uppercase">Remaining Gas</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-orange-700 uppercase">Rate</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-orange-700 uppercase">Credit</th>
                                         </tr>
                                       </thead>
                                       <tbody>
                                         {buybackItems.map((item: any, index: number) => (
                                           <tr key={`buyback-${index}`} className="border-t border-orange-100">
-                                            <td className="px-4 py-2 text-sm text-gray-900">{getTransactionItemDisplayName(item)}</td>
-                                            <td className="px-4 py-2 text-sm text-gray-700">{Number(item.quantity)}</td>
-                                            <td className="px-4 py-2 text-sm text-gray-700">{Number(item.remainingKg)} kg</td>
-                                            <td className="px-4 py-2 text-sm text-gray-700">{((item.buybackRate || 0) * 100).toFixed(0)}%</td>
-                                            <td className="px-4 py-2 text-sm font-semibold text-orange-600">{formatCurrency(Number(item.totalPrice))}</td>
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-900">{getTransactionItemDisplayName(item)}</td>
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-700">{Number(item.quantity)}</td>
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-700">{Number(item.remainingKg)} kg</td>
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-700">{((item.buybackRate || 0) * 100).toFixed(0)}%</td>
+                                            <td className="px-2.5 py-1.5 text-xs font-semibold text-orange-600">{formatCurrency(Number(item.totalPrice))}</td>
                                           </tr>
                                         ))}
                                         <tr className="bg-orange-50 font-semibold">
-                                          <td colSpan={4} className="px-4 py-2 text-right text-sm text-orange-800">Total Credit:</td>
-                                          <td className="px-4 py-2 text-sm text-orange-800">{formatCurrency(buybackTotal)}</td>
+                                          <td colSpan={4} className="px-2.5 py-1.5 text-right text-xs text-orange-800">Total Credit:</td>
+                                          <td className="px-2.5 py-1.5 text-xs text-orange-800">{formatCurrency(buybackTotal)}</td>
                                         </tr>
                                       </tbody>
                                     </table>
@@ -4751,26 +4749,26 @@ export default function B2BCustomerDetailPage() {
                               {/* EMPTY RETURN ITEMS */}
                               {emptyReturnItems.length > 0 && (
                                 <div>
-                                  <div className="flex items-center gap-2 mb-2">
-                                    <Badge variant="secondary" className="text-xs">RETURNED EMPTY</Badge>
-                                    <span className="text-sm font-medium text-gray-700">{emptyReturnItems.length} cylinder(s)</span>
-                                    <span className="text-sm text-gray-500">(No credit)</span>
+                                  <div className="flex items-center gap-1.5 mb-1.5">
+                                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0.5">RETURNED EMPTY</Badge>
+                                    <span className="text-xs font-medium text-gray-700">{emptyReturnItems.length} cylinder(s)</span>
+                                    <span className="text-xs text-gray-500">(No credit)</span>
                                   </div>
-                                  <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                                  <div className="overflow-x-auto border border-gray-200 rounded-md">
                                     <table className="w-full border-collapse">
                                       <thead>
                                         <tr className="bg-gray-50">
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 uppercase">Cylinder</th>
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 uppercase">Qty</th>
-                                          <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 uppercase">Status</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-gray-600 uppercase">Cylinder</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-gray-600 uppercase">Qty</th>
+                                          <th className="px-2.5 py-1.5 text-left text-[11px] font-semibold text-gray-600 uppercase">Status</th>
                                         </tr>
                                       </thead>
                                       <tbody>
                                         {emptyReturnItems.map((item: any, index: number) => (
                                           <tr key={`return-${index}`} className="border-t border-gray-100">
-                                            <td className="px-4 py-2 text-sm text-gray-900">{getTransactionItemDisplayName(item)}</td>
-                                            <td className="px-4 py-2 text-sm text-gray-700">{Number(item.quantity)}</td>
-                                            <td className="px-4 py-2 text-sm text-gray-500 italic">Empty - Returned to inventory</td>
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-900">{getTransactionItemDisplayName(item)}</td>
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-700">{Number(item.quantity)}</td>
+                                            <td className="px-2.5 py-1.5 text-xs text-gray-500 italic">Empty - Returned to inventory</td>
                                           </tr>
                                         ))}
                                       </tbody>
@@ -4780,15 +4778,15 @@ export default function B2BCustomerDetailPage() {
                               )}
 
                               {/* GRAND TOTAL */}
-                              <div className="border-t-2 border-gray-300 pt-3 mt-4">
-                                <div className="flex justify-between items-center text-lg font-bold">
+                              <div className="border-t border-gray-200 pt-2.5 mt-1">
+                                <div className="flex justify-between items-center text-sm font-bold">
                                   <span>Net Transaction Amount:</span>
                                   <span className={selectedTransaction.totalAmount >= 0 ? 'text-gray-900' : 'text-green-600'}>
                                     {formatCurrency(selectedTransaction.totalAmount)}
                                   </span>
                                 </div>
                                 {(buybackItems.length > 0 || discountTotal > 0) && saleItems.length > 0 && (
-                                  <div className="text-sm text-gray-500 mt-1">
+                                  <div className="text-[11px] text-gray-500 mt-0.5">
                                     Sale ({formatCurrency(saleTotal)})
                                     {buybackTotal > 0 ? ` - Buyback Credit (${formatCurrency(buybackTotal)})` : ''}
                                     {discountTotal > 0 ? ` - Discount (${formatCurrency(discountTotal)})` : ''}
@@ -4801,17 +4799,40 @@ export default function B2BCustomerDetailPage() {
                           );
                         })()
                       ) : (
-                        <p className="text-gray-500 text-center py-4">No items in this transaction</p>
+                        <p className="text-xs text-gray-500 text-center py-3">No items in this transaction</p>
                       )}
-                    </CardContent>
-                  </Card>
-                </div>
+                    </div>
+                  </div>
+                </>
               )}
             </div>
           </div>
         </div>
       )}
-      {confirmDialog}
+      {selectedTransaction && (
+        <UndoTransactionModal
+          open={showUndoModal}
+          title="Undo Transaction"
+          subtitle="Full entry undo: reversing balance, inventory & cylinder counts"
+          description="This will reverse all balance changes, return inventory items, update cylinder counts, and mark this transaction as voided for audit history."
+          summaryRows={[
+            { label: 'Undoing', value: 'Entire Transaction', highlight: true },
+            { label: 'Bill No.', value: selectedTransaction.billSno || 'N/A' },
+            { label: 'Type', value: selectedTransaction.transactionType },
+            { label: 'Amount', value: formatCurrency(selectedTransaction.totalAmount) },
+            { label: 'Date', value: formatDate(selectedTransaction.date) },
+          ]}
+          reason={undoReason}
+          onReasonChange={setUndoReason}
+          error={undoError}
+          submitting={undoingTransaction}
+          onClose={() => {
+            setShowUndoModal(false);
+            setUndoError(null);
+          }}
+          onConfirm={handleConfirmUndoTransaction}
+        />
+      )}
     </div>
   );
 }

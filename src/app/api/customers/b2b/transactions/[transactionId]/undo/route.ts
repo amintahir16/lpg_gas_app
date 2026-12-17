@@ -37,8 +37,15 @@ export async function POST(
 
     const regionId = getActiveRegionId(request);
     const { transactionId } = await params;
-    const body = await request.json();
-    const { reason } = body;
+    const body = await request.json().catch(() => ({}));
+    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+
+    if (!reason) {
+      return NextResponse.json(
+        { error: 'A reason is required to undo a transaction' },
+        { status: 400 }
+      );
+    }
 
     // Get the transaction with all details (region-scoped)
     const transaction = await prisma.b2BTransaction.findFirst({
@@ -73,7 +80,7 @@ export async function POST(
           voided: true,
           voidedBy: session.user.id,
           voidedAt: new Date(),
-          voidReason: reason || 'Transaction reversed by admin'
+          voidReason: reason
         }
       });
 
@@ -406,7 +413,7 @@ export async function POST(
         paymentReference: transaction.paymentReference,
         items: transaction.items,
         voided: true,
-        voidReason: reason || null,
+        voidReason: reason,
       });
 
       await logActivity({
@@ -423,7 +430,7 @@ export async function POST(
           billSno: transaction.billSno,
           transactionType: transaction.transactionType,
           totalAmount: total,
-          reason: reason || null,
+          reason,
           cylinderSummary: activity.itemSummary || null,
         },
       });
