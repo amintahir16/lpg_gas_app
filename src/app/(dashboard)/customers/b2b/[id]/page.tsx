@@ -134,6 +134,12 @@ interface CustomerLedgerResponse {
     totalOut: number; // Sales made
     totalProfit?: number; // Total profit from all sales
     ledgerBalance: number; // Original for internal calculations
+    isFiltered?: boolean;
+    hasStartDate?: boolean;
+    hasEndDate?: boolean;
+    openingBalance?: number;
+    periodNetChange?: number;
+    closingBalance?: number;
   };
   pagination: {
     page: number;
@@ -153,12 +159,19 @@ export default function B2BCustomerDetailPage() {
   const [customer, setCustomer] = useState<B2BCustomer | null>(null);
   const [transactions, setTransactions] = useState<B2BTransaction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<{
     netBalance: number;
     totalIn: number;
     totalOut: number;
     totalProfit?: number;
+    isFiltered?: boolean;
+    hasStartDate?: boolean;
+    hasEndDate?: boolean;
+    openingBalance?: number;
+    periodNetChange?: number;
+    closingBalance?: number;
   } | null>(null);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -172,7 +185,13 @@ export default function B2BCustomerDetailPage() {
     startDate: '',
     endDate: ''
   });
+  const [draftDateFilter, setDraftDateFilter] = useState({
+    startDate: '',
+    endDate: ''
+  });
   const [showDateFilter, setShowDateFilter] = useState(false);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const lastDuesKeyRef = useRef<string>('');
 
   // Report states
   const [reportDateFilter, setReportDateFilter] = useState({
@@ -251,7 +270,14 @@ export default function B2BCustomerDetailPage() {
     buybackWeight?: number;
     buybackCredit?: number;
   }>>([]);
+  const [periodCylinderDues, setPeriodCylinderDues] = useState<Array<{
+    cylinderType: string;
+    variantKey?: string;
+    displayName: string;
+    count: number;
+  }> | null>(null);
   const [loadingCylinderDues, setLoadingCylinderDues] = useState(false);
+  const [hasLoadedCylinderDues, setHasLoadedCylinderDues] = useState(false);
 
   // Inventory validation
   const { validateInventory, isFieldValid, hasAnyErrors, clearValidationError, clearAllValidationErrors } = useInventoryValidation();
@@ -334,8 +360,11 @@ export default function B2BCustomerDetailPage() {
 
   useEffect(() => {
     if (customerId) {
-      fetchCustomerLedger();
+      void fetchCustomerLedger();
     }
+    return () => {
+      fetchAbortRef.current?.abort();
+    };
   }, [customerId, pagination.page, dateFilter.startDate, dateFilter.endDate]);
 
   // Close date filter when clicking outside
@@ -404,37 +433,6 @@ export default function B2BCustomerDetailPage() {
     }
   }, [showTransactionForm, showOpeningDuesModal]);
 
-  // Fetch cylinder dues dynamically
-  useEffect(() => {
-    const fetchCylinderDues = async () => {
-      if (!customerId) return;
-
-      try {
-        setLoadingCylinderDues(true);
-        const params = new URLSearchParams();
-        if (dateFilter.startDate) params.append('startDate', dateFilter.startDate);
-        if (dateFilter.endDate) params.append('endDate', dateFilter.endDate);
-
-        const response = await fetch(`/api/customers/b2b/${customerId}/cylinder-dues?${params.toString()}`);
-        if (response.ok) {
-          const data = await response.json();
-          if (data.success && data.cylinderDues) {
-            setCylinderDues(data.cylinderDues);
-          }
-        }
-      } catch (error) {
-        console.error('Error fetching cylinder dues:', error);
-      } finally {
-        setLoadingCylinderDues(false);
-      }
-    };
-
-    if (customer) {
-      fetchCylinderDues();
-    }
-  }, [customerId, customer, dateFilter.startDate, dateFilter.endDate]);
-
-
   // Update gas items with current cylinder dues when customer data loads
   useEffect(() => {
     if (customer) {
@@ -485,57 +483,95 @@ export default function B2BCustomerDetailPage() {
   }, [gasItems, cylinderStock, transactionType]);
 
 
-  const fetchCustomerLedger = async () => {
-    try {
+  const fetchCustomerLedger = async (options?: { forceDues?: boolean }) => {
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+
+    const isInitialLoad = !customer;
+    const duesKey = `${customerId}|${dateFilter.startDate}|${dateFilter.endDate}`;
+    const shouldFetchDues = Boolean(options?.forceDues) || lastDuesKeyRef.current !== duesKey;
+
+    if (isInitialLoad) {
       setLoading(true);
-      console.log('Fetching customer ledger for customer:', customerId);
+    } else {
+      setIsRefreshing(true);
+    }
+    if (shouldFetchDues && !hasLoadedCylinderDues) {
+      setLoadingCylinderDues(true);
+    }
 
-      const params = new URLSearchParams({
+    try {
+      const ledgerParams = new URLSearchParams({
         page: pagination.page.toString(),
-        limit: pagination.limit.toString()
+        limit: pagination.limit.toString(),
       });
+      if (dateFilter.startDate) ledgerParams.append('startDate', dateFilter.startDate);
+      if (dateFilter.endDate) ledgerParams.append('endDate', dateFilter.endDate);
 
-      if (dateFilter.startDate) {
-        params.append('startDate', dateFilter.startDate);
-      }
-      if (dateFilter.endDate) {
-        params.append('endDate', dateFilter.endDate);
-      }
+      const duesParams = new URLSearchParams();
+      if (dateFilter.startDate) duesParams.append('startDate', dateFilter.startDate);
+      if (dateFilter.endDate) duesParams.append('endDate', dateFilter.endDate);
 
-      const response = await fetch(`/api/customers/b2b/${customerId}/ledger?${params.toString()}`);
+      const [ledgerResponse, duesResponse] = await Promise.all([
+        fetch(`/api/customers/b2b/${customerId}/ledger?${ledgerParams.toString()}`, {
+          signal: controller.signal,
+        }),
+        shouldFetchDues
+          ? fetch(`/api/customers/b2b/${customerId}/cylinder-dues?${duesParams.toString()}`, {
+              signal: controller.signal,
+            })
+          : Promise.resolve(null),
+      ]);
 
-      if (!response.ok) {
+      if (!ledgerResponse.ok) {
         throw new Error('Failed to fetch customer ledger');
       }
 
-      const data: CustomerLedgerResponse = await response.json();
-      console.log('Customer ledger data:', data);
-      console.log('Customer ledger balance:', data.customer.ledgerBalance);
-      console.log('Transactions count:', data.transactions.length);
+      const [data, duesData] = await Promise.all([
+        ledgerResponse.json() as Promise<CustomerLedgerResponse>,
+        duesResponse && duesResponse.ok ? duesResponse.json() : Promise.resolve(null),
+      ]);
+
+      if (controller.signal.aborted) return;
+
+      // Commit ledger, summary, and cylinder dues together in a single render frame
       setCustomer(data.customer);
       setTransactions(data.transactions);
       setPagination(data.pagination);
 
-      // Set summary if available, otherwise calculate from customer balance
       if (data.summary) {
         setSummary(data.summary);
       } else {
-        // Fallback: calculate from customer balance (negative when customer owes)
         const netBalance = -(data.customer.ledgerBalance);
         setSummary({
           netBalance,
           totalIn: 0,
-          totalOut: 0
+          totalOut: 0,
         });
       }
 
-      // Fetch calculated prices for this customer
-      await fetchCalculatedPrices();
+      if (duesData?.success && duesData.cylinderDues) {
+        setCylinderDues(duesData.cylinderDues);
+        setPeriodCylinderDues(duesData.periodCylinderDues ?? null);
+        setHasLoadedCylinderDues(true);
+        lastDuesKeyRef.current = duesKey;
+      }
+
+      if (!pricingInfo) {
+        void fetchCalculatedPrices();
+      }
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof Error && err.name === 'AbortError') return;
       console.error('Error fetching customer ledger:', err);
       setError(err instanceof Error ? err.message : 'An error occurred');
     } finally {
-      setLoading(false);
+      if (fetchAbortRef.current === controller) {
+        setLoading(false);
+        setIsRefreshing(false);
+        setLoadingCylinderDues(false);
+      }
     }
   };
 
@@ -694,6 +730,17 @@ export default function B2BCustomerDetailPage() {
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('en-PK');
+  };
+
+  const formatFilterDateShort = (isoDate: string) => {
+    const trimmed = isoDate.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return isoDate;
+    return new Date(`${trimmed}T00:00:00.000Z`).toLocaleDateString('en-PK', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
   };
 
   const formatTime = (timeString: string) => {
@@ -1553,25 +1600,8 @@ export default function B2BCustomerDetailPage() {
       setShowTransactionForm(false);
       resetUnifiedForm();
 
-      // Refresh customer data
-      await fetchCustomerLedger();
-      // Refresh cylinder dues after transaction
-      const duesParams = new URLSearchParams();
-      if (dateFilter.startDate) duesParams.append('startDate', dateFilter.startDate);
-      if (dateFilter.endDate) duesParams.append('endDate', dateFilter.endDate);
-      const duesResponse = await fetch(`/api/customers/b2b/${customerId}/cylinder-dues?${duesParams.toString()}`);
-      if (duesResponse.ok) {
-        const duesData = await duesResponse.json();
-        if (duesData.success && duesData.cylinderDues) {
-          setCylinderDues(duesData.cylinderDues);
-        }
-      }
-
-      // Force refresh after short delay
-      setTimeout(async () => {
-        console.log('Force refreshing customer data...');
-        await fetchCustomerLedger();
-      }, 1000);
+      // Refresh customer data and cylinder dues atomically
+      await fetchCustomerLedger({ forceDues: true });
 
       alert('Transaction created successfully!');
     } catch (err) {
@@ -1588,27 +1618,13 @@ export default function B2BCustomerDetailPage() {
   const isAuthorizedAdmin =
     session?.user?.role === 'SUPER_ADMIN' || session?.user?.role === 'ADMIN';
   const isDeliveryGuy = session?.user?.role === 'DELIVERY_GUY';
-  const showAddBalanceButton = !loading && !!customer && isAuthorizedAdmin;
-  const showAddDuesButton = !loading && !!customer && isAuthorizedAdmin;
+  const showAddBalanceButton = !!customer && isAuthorizedAdmin;
+  const showAddDuesButton = !!customer && isAuthorizedAdmin;
   const showBalanceDiscountButton =
-    !loading && !!customer && isAuthorizedAdmin && getCustomerOutstandingOwed() > 0;
+    !!customer && isAuthorizedAdmin && getCustomerOutstandingOwed() > 0;
 
   const refreshAfterOpeningEntry = async () => {
-    await fetchCustomerLedger();
-    const duesParams = new URLSearchParams();
-    if (dateFilter.startDate) duesParams.append('startDate', dateFilter.startDate);
-    if (dateFilter.endDate) duesParams.append('endDate', dateFilter.endDate);
-    try {
-      const duesResponse = await fetch(`/api/customers/b2b/${customerId}/cylinder-dues?${duesParams.toString()}`);
-      if (duesResponse.ok) {
-        const duesData = await duesResponse.json();
-        if (duesData.success && duesData.cylinderDues) {
-          setCylinderDues(duesData.cylinderDues);
-        }
-      }
-    } catch (err) {
-      console.error('Error refreshing cylinder dues:', err);
-    }
+    await fetchCustomerLedger({ forceDues: true });
   };
 
   const handleOpeningBalanceSubmit = async (e: React.FormEvent) => {
@@ -1829,19 +1845,7 @@ export default function B2BCustomerDetailPage() {
       setShowClearRecordsModal(false);
       setClearRecordsReason('');
       setConfirmCustomerNameInput('');
-      await fetchCustomerLedger();
-
-      // Refresh cylinder dues
-      const duesParams = new URLSearchParams();
-      if (dateFilter.startDate) duesParams.append('startDate', dateFilter.startDate);
-      if (dateFilter.endDate) duesParams.append('endDate', dateFilter.endDate);
-      const duesResponse = await fetch(`/api/customers/b2b/${customerId}/cylinder-dues?${duesParams.toString()}`);
-      if (duesResponse.ok) {
-        const duesData = await duesResponse.json();
-        if (duesData.success && duesData.cylinderDues) {
-          setCylinderDues(duesData.cylinderDues);
-        }
-      }
+      await fetchCustomerLedger({ forceDues: true });
 
       alert('All customer records cleared successfully. Balances reset to 0 and cylinder holdings returned to inventory as EMPTY.');
     } catch (err) {
@@ -2084,21 +2088,37 @@ export default function B2BCustomerDetailPage() {
 
         {/* Account Summary & Quick Actions */}
         <Card className="border-0 shadow-sm bg-white/80 backdrop-blur-sm h-full">
-          <CardHeader className="py-3 px-4 pb-0">
+          <CardHeader className="py-3 px-4 pb-0 flex flex-row items-center justify-between gap-2 space-y-0">
             <CardTitle className="text-base font-semibold text-gray-900">Account Summary</CardTitle>
+            {(dateFilter.startDate || dateFilter.endDate) && (
+              <span className="text-[10px] font-medium bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded-full border border-indigo-100 whitespace-nowrap">
+                {dateFilter.startDate && dateFilter.endDate
+                  ? `${formatFilterDateShort(dateFilter.startDate)} – ${formatFilterDateShort(dateFilter.endDate)}`
+                  : dateFilter.startDate
+                    ? `From ${formatFilterDateShort(dateFilter.startDate)}`
+                    : `Up to ${formatFilterDateShort(dateFilter.endDate)}`}
+              </span>
+            )}
           </CardHeader>
           <CardContent className="space-y-4 p-4">
-            {/* Net Balance */}
+            {/* Net Balance / Closing Balance */}
             <div className="text-center py-1">
-              <p className="text-xs font-medium text-gray-500">Net Balance</p>
+              <p className="text-xs font-medium text-gray-500">
+                {dateFilter.endDate
+                  ? `Closing Balance (as of ${formatFilterDateShort(dateFilter.endDate)})`
+                  : dateFilter.startDate
+                    ? 'Closing Balance'
+                    : 'Net Balance'}
+              </p>
               {customer && (
                 <>
                   {(() => {
                     // Calculate net balance: negative when customer owes
-                    const netBalance = summary ? summary.netBalance : -(customer.ledgerBalance || 0);
+                    const rawNet = summary ? summary.netBalance : -(customer.ledgerBalance || 0);
+                    const netBalance = Math.round(rawNet) === 0 ? 0 : rawNet;
                     return (
                       <>
-                        <p className={`text-2xl font-bold flex items-center justify-center ${netBalance < 0 ? 'text-red-600' :
+                        <p className={`text-2xl font-bold flex items-center justify-center transition-opacity duration-150 ${isRefreshing ? 'opacity-65' : 'opacity-100'} ${netBalance < 0 ? 'text-red-600' :
                           netBalance > 0 ? 'text-green-600' : 'text-gray-900'
                           }`}>
                           <CurrencyDollarIcon className="w-5 h-5 mr-1.5" />
@@ -2159,9 +2179,17 @@ export default function B2BCustomerDetailPage() {
             </div>
 
 
-            {/* Total In & Total Out */}
+            {/* Opening Balance, Total In, Total Out, Period Net Change & Profit */}
             {summary && summary.totalIn !== undefined && summary.totalOut !== undefined && (
-              <div className="space-y-2 pt-3 border-t border-gray-100">
+              <div className={`space-y-2 pt-3 border-t border-gray-100 transition-opacity duration-150 ${isRefreshing ? 'opacity-65' : 'opacity-100'}`}>
+                {summary.hasStartDate && summary.openingBalance !== undefined && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs font-medium text-gray-600">Opening Balance (B/F)</span>
+                    <span className={`text-sm font-semibold ${summary.openingBalance < 0 ? 'text-red-600' : summary.openingBalance > 0 ? 'text-green-600' : 'text-gray-900'}`}>
+                      {formatCurrency(summary.openingBalance)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between items-center">
                   <span className="text-xs font-medium text-gray-600">Total In (+)</span>
                   <span className="text-sm font-semibold text-green-600">
@@ -2174,6 +2202,15 @@ export default function B2BCustomerDetailPage() {
                     {formatCurrency(summary.totalOut)}
                   </span>
                 </div>
+                {summary.hasStartDate && summary.periodNetChange !== undefined && (
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs font-medium text-gray-600">Period Net Change</span>
+                    <span className={`text-sm font-semibold ${summary.periodNetChange < 0 ? 'text-red-600' : summary.periodNetChange > 0 ? 'text-green-600' : 'text-gray-900'}`}>
+                      {summary.periodNetChange > 0 ? '+' : ''}
+                      {formatCurrency(summary.periodNetChange)}
+                    </span>
+                  </div>
+                )}
                 {summary.totalProfit !== undefined && session?.user?.role === 'SUPER_ADMIN' && (
                   <div className="flex justify-between items-center pt-2 border-t border-gray-100">
                     <span className="text-xs font-medium text-green-600">Total profit</span>
@@ -2187,19 +2224,27 @@ export default function B2BCustomerDetailPage() {
 
             {/* Cylinders Due */}
             <div className="pt-2 border-t border-gray-100">
-              <p className="text-xs font-medium text-gray-500 mb-2">Remaining Cylinders Due</p>
+              <p className="text-xs font-medium text-gray-500 mb-2">
+                {dateFilter.endDate
+                  ? `Cylinders Held (as of ${formatFilterDateShort(dateFilter.endDate)})`
+                  : 'Remaining Cylinders Due'}
+              </p>
               {(() => {
-                if (loadingCylinderDues) {
+                if (loadingCylinderDues && !hasLoadedCylinderDues) {
                   return <div className="text-xs text-gray-500">Loading...</div>;
                 }
+                const activeDues =
+                  dateFilter.endDate && periodCylinderDues !== null
+                    ? periodCylinderDues
+                    : cylinderDues;
                 // Hide buyback-history-only entries (count === 0) so a fully cleared
                 // customer shows "No cylinders due" instead of a generic 0-quantity row.
-                const visibleDues = cylinderDues.filter((due) => due.count > 0);
+                const visibleDues = activeDues.filter((due) => due.count > 0);
                 if (visibleDues.length === 0) {
                   return <div className="text-xs text-gray-500">No cylinders due</div>;
                 }
                 return (
-                  <div className="space-y-1.5">
+                  <div className={`space-y-1.5 transition-opacity duration-150 ${isRefreshing ? 'opacity-65' : 'opacity-100'}`}>
                     {visibleDues.map((due) => (
                       <div key={due.variantKey || due.displayName} className="flex justify-between items-center">
                         <span className="text-sm text-gray-700">{due.displayName}</span>
@@ -3558,7 +3603,12 @@ export default function B2BCustomerDetailPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setShowDateFilter(!showDateFilter)}
+                  onClick={() => {
+                    if (!showDateFilter) {
+                      setDraftDateFilter(dateFilter);
+                    }
+                    setShowDateFilter(!showDateFilter);
+                  }}
                   className="flex items-center gap-2 bg-white hover:bg-gray-50 border-gray-300 h-9"
                 >
                   <FunnelIcon className="w-4 h-4" />
@@ -3572,7 +3622,7 @@ export default function B2BCustomerDetailPage() {
 
                 {/* Date Filter Dropdown */}
                 {showDateFilter && (
-                  <div className={`absolute right-0 w-80 bg-white border border-gray-200 rounded-lg shadow-lg z-50 p-4 date-filter-container ${transactions.length < 5 ? 'bottom-full mb-2' : 'top-full mt-2'}`}>
+                  <div className="absolute right-0 top-full mt-2 w-80 bg-white border border-gray-200 rounded-lg shadow-lg z-50 p-4 date-filter-container">
                     <div className="flex items-center justify-between mb-3">
                       <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
                         <CalendarIcon className="w-4 h-4" />
@@ -3593,10 +3643,12 @@ export default function B2BCustomerDetailPage() {
                         </label>
                         <Input
                           type="date"
-                          value={dateFilter.startDate}
-                          onChange={(e) => setDateFilter({ ...dateFilter, startDate: e.target.value })}
+                          value={draftDateFilter.startDate}
+                          onChange={(e) => {
+                            setDraftDateFilter((prev) => ({ ...prev, startDate: e.target.value }));
+                          }}
                           className="w-full text-sm"
-                          max={dateFilter.endDate || todayLocalDate()}
+                          max={draftDateFilter.endDate || todayLocalDate()}
                         />
                       </div>
 
@@ -3606,10 +3658,12 @@ export default function B2BCustomerDetailPage() {
                         </label>
                         <Input
                           type="date"
-                          value={dateFilter.endDate}
-                          onChange={(e) => setDateFilter({ ...dateFilter, endDate: e.target.value })}
+                          value={draftDateFilter.endDate}
+                          onChange={(e) => {
+                            setDraftDateFilter((prev) => ({ ...prev, endDate: e.target.value }));
+                          }}
                           className="w-full text-sm"
-                          min={dateFilter.startDate || undefined}
+                          min={draftDateFilter.startDate || undefined}
                           max={todayLocalDate()}
                         />
                       </div>
@@ -3619,8 +3673,11 @@ export default function B2BCustomerDetailPage() {
                           variant="outline"
                           size="sm"
                           onClick={() => {
-                            setDateFilter({ startDate: '', endDate: '' });
-                            setPagination({ ...pagination, page: 1 });
+                            const cleared = { startDate: '', endDate: '' };
+                            setDraftDateFilter(cleared);
+                            setDateFilter(cleared);
+                            setPagination((prev) => ({ ...prev, page: 1 }));
+                            setShowDateFilter(false);
                           }}
                           className="flex-1 text-xs"
                         >
@@ -3629,8 +3686,9 @@ export default function B2BCustomerDetailPage() {
                         <Button
                           size="sm"
                           onClick={() => {
+                            setDateFilter(draftDateFilter);
+                            setPagination((prev) => ({ ...prev, page: 1 }));
                             setShowDateFilter(false);
-                            setPagination({ ...pagination, page: 1 });
                           }}
                           className="flex-1 text-xs"
                         >
@@ -3638,20 +3696,20 @@ export default function B2BCustomerDetailPage() {
                         </Button>
                       </div>
 
-                      {(dateFilter.startDate || dateFilter.endDate) && (
+                      {(draftDateFilter.startDate || draftDateFilter.endDate) && (
                         <div className="pt-2 border-t border-gray-200">
                           <p className="text-xs text-gray-600">
-                            {(dateFilter.startDate && dateFilter.endDate) ? (
+                            {(draftDateFilter.startDate && draftDateFilter.endDate) ? (
                               <>
-                                Showing transactions from <strong>{new Date(dateFilter.startDate).toLocaleDateString()}</strong> to <strong>{new Date(dateFilter.endDate).toLocaleDateString()}</strong>
+                                Showing transactions from <strong>{formatFilterDateShort(draftDateFilter.startDate)}</strong> to <strong>{formatFilterDateShort(draftDateFilter.endDate)}</strong>
                               </>
-                            ) : dateFilter.startDate ? (
+                            ) : draftDateFilter.startDate ? (
                               <>
-                                Showing transactions from <strong>{new Date(dateFilter.startDate).toLocaleDateString()}</strong> onwards
+                                Showing transactions from <strong>{formatFilterDateShort(draftDateFilter.startDate)}</strong> onwards
                               </>
                             ) : (
                               <>
-                                Showing transactions up to <strong>{new Date(dateFilter.endDate).toLocaleDateString()}</strong>
+                                Showing transactions up to <strong>{formatFilterDateShort(draftDateFilter.endDate)}</strong>
                               </>
                             )}
                           </p>
@@ -3821,7 +3879,7 @@ export default function B2BCustomerDetailPage() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
+              <tbody className={`bg-white divide-y divide-gray-200 transition-opacity duration-150 ${isRefreshing ? 'opacity-65' : 'opacity-100'}`}>
                 {transactions.map((transaction) => (
                   <tr key={transaction.id} className={transaction.voided ? 'opacity-50' : ''}>
                     <td className="px-6 py-4 whitespace-nowrap" suppressHydrationWarning>
@@ -4369,8 +4427,8 @@ export default function B2BCustomerDetailPage() {
                               alert('Transaction successfully undone. All changes have been reversed.');
                               setShowTransactionDetail(false);
                               setSelectedTransaction(null);
-                              // Refresh customer ledger
-                              await fetchCustomerLedger();
+                              // Refresh customer ledger and cylinder dues atomically
+                              await fetchCustomerLedger({ forceDues: true });
                             } else {
                               const errorData = await response.json();
                               alert(`Failed to undo transaction: ${errorData.error || 'Unknown error'}`);

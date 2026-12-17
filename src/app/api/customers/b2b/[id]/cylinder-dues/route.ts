@@ -13,6 +13,9 @@ import {
   formatB2bVariantKeyForReport,
 } from '@/lib/b2b-transaction-item-variant';
 import {
+  categorizeB2bReportItems,
+  computeB2bCylinderHistory,
+  CylinderLineMovement,
   parseFilterEndDate,
   parseFilterStartDate,
 } from '@/lib/b2b-ledger-timeline';
@@ -229,9 +232,111 @@ export async function GET(
     const dues = Array.from(duesMap.values());
     dues.sort((a, b) => a.displayName.localeCompare(b.displayName));
 
+    let periodCylinderDues: Array<{
+      cylinderType: string;
+      variantKey: string;
+      displayName: string;
+      count: number;
+      openingHeld: number;
+      delivered: number;
+      returned: number;
+    }> | null = null;
+
+    if (filterEnd) {
+      const allTxs = await prisma.b2BTransaction.findMany({
+        where: { customerId, voided: false, ...regionScopedWhere(regionId) },
+        include: { items: true },
+      });
+
+      const uniqueCylinderTypes = new Set<string>();
+      allTxs.forEach((tx) => {
+        tx.items.forEach((item) => {
+          if (item.cylinderType) uniqueCylinderTypes.add(item.cylinderType);
+        });
+      });
+
+      const cylinderTypeMap = new Map<
+        string,
+        { typeName: string | null; capacity: number | null }
+      >();
+      if (uniqueCylinderTypes.size > 0) {
+        const cylinders = await prisma.cylinder.findMany({
+          where: {
+            cylinderType: { in: Array.from(uniqueCylinderTypes) },
+            ...regionScopedWhere(regionId),
+          },
+          select: { cylinderType: true, typeName: true, capacity: true },
+        });
+        cylinders.forEach((c) => {
+          if (!cylinderTypeMap.has(c.cylinderType)) {
+            cylinderTypeMap.set(c.cylinderType, {
+              typeName: c.typeName,
+              capacity: c.capacity ? Number(c.capacity) : null,
+            });
+          }
+        });
+      }
+
+      const mapLines = (
+        items: Array<{
+          cylinderType?: string | null;
+          cylinderVariantKey?: string | null;
+          quantity?: unknown;
+          remainingKg?: unknown;
+          totalPrice?: unknown;
+          buybackTotal?: unknown;
+        }>
+      ): CylinderLineMovement[] =>
+        items.reduce<CylinderLineMovement[]>((acc, item) => {
+          const variantKey = normalizeItemVariantKey(item);
+          if (!variantKey) return acc;
+          acc.push({
+            variantKey,
+            quantity: item.quantity ? Number(item.quantity) : 0,
+            remainingKg: item.remainingKg ? Number(item.remainingKg) : 0,
+            totalPrice: Number(item.totalPrice || item.buybackTotal) || 0,
+          });
+          return acc;
+        }, []);
+
+      const periodStats = computeB2bCylinderHistory(
+        allTxs,
+        { startDate, endDate },
+        (tx) => {
+          const { saleItems, buybackItems, returnItems } = categorizeB2bReportItems(
+            tx.items,
+            tx
+          );
+          return {
+            deliveries: mapLines(saleItems),
+            buybacks: mapLines(buybackItems),
+            returns: mapLines(returnItems),
+          };
+        }
+      );
+
+      periodCylinderDues = [];
+      periodStats.forEach((stats, variantKey) => {
+        if (stats.held > 0) {
+          const parsed = parseCylinderVariantKey(variantKey);
+          periodCylinderDues!.push({
+            cylinderType: parsed?.cylinderType || variantKey,
+            variantKey,
+            displayName: formatB2bVariantKeyForReport(variantKey, cylinderTypeMap),
+            count: stats.held,
+            openingHeld: stats.openingHeld,
+            delivered: stats.delivered,
+            returned: stats.returned,
+          });
+        }
+      });
+      periodCylinderDues.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    }
+
     return NextResponse.json({
       success: true,
-      cylinderDues: dues
+      cylinderDues: dues,
+      periodCylinderDues,
     });
   } catch (error) {
     console.error('Error fetching cylinder dues:', error);

@@ -71,13 +71,15 @@ export async function GET(
 
     const timeline = computeB2bLedgerTimeline(leanTransactions, { startDate, endDate });
     const displayTransactions = timeline.filteredNewestFirst;
+    const isFiltered = timeline.hasStartDate || timeline.hasEndDate;
+    const summaryTransactions = isFiltered ? timeline.filteredChronological : leanTransactions;
 
-    // Lifetime totals — sale profit needs line items only (not every page).
+    // Totals & profit scoped to the active date filter (or lifetime when unfiltered).
     let totalIn = 0;
     let totalOut = 0;
     let totalProfit = 0;
 
-    leanTransactions.forEach((transaction) => {
+    summaryTransactions.forEach((transaction) => {
       if (transaction.voided) return;
       const totalAmount = parseFloat(transaction.totalAmount.toString());
       switch (transaction.transactionType) {
@@ -97,35 +99,65 @@ export async function GET(
       }
     });
 
-    const saleItems = await prisma.b2BTransactionItem.findMany({
-      where: {
-        transaction: {
-          customerId,
-          voided: false,
-          transactionType: 'SALE',
-        },
-      },
-      select: {
-        quantity: true,
-        pricePerItem: true,
-        costPrice: true,
-        cylinderType: true,
-        cylinderVariantKey: true,
-        returnedCondition: true,
-        remainingKg: true,
-        buybackRate: true,
-        transaction: {
-          select: {
-            id: true,
-            notes: true,
-            paymentReference: true,
-            totalAmount: true,
-            discountAmount: true,
-            transactionType: true,
+    const saleTxIds = summaryTransactions
+      .filter((t) => !t.voided && t.transactionType === 'SALE')
+      .map((t) => t.id);
+
+    const saleItems = isFiltered
+      ? saleTxIds.length > 0
+        ? await prisma.b2BTransactionItem.findMany({
+            where: { transactionId: { in: saleTxIds } },
+            select: {
+              quantity: true,
+              pricePerItem: true,
+              costPrice: true,
+              cylinderType: true,
+              cylinderVariantKey: true,
+              returnedCondition: true,
+              remainingKg: true,
+              buybackRate: true,
+              transaction: {
+                select: {
+                  id: true,
+                  notes: true,
+                  paymentReference: true,
+                  totalAmount: true,
+                  discountAmount: true,
+                  transactionType: true,
+                },
+              },
+            },
+          })
+        : []
+      : await prisma.b2BTransactionItem.findMany({
+          where: {
+            transaction: {
+              customerId,
+              voided: false,
+              transactionType: 'SALE',
+            },
           },
-        },
-      },
-    });
+          select: {
+            quantity: true,
+            pricePerItem: true,
+            costPrice: true,
+            cylinderType: true,
+            cylinderVariantKey: true,
+            returnedCondition: true,
+            remainingKg: true,
+            buybackRate: true,
+            transaction: {
+              select: {
+                id: true,
+                notes: true,
+                paymentReference: true,
+                totalAmount: true,
+                discountAmount: true,
+                transactionType: true,
+              },
+            },
+          },
+        });
 
     const profitDiscountSeen = new Set<string>();
     saleItems.forEach((item) => {
@@ -175,13 +207,15 @@ export async function GET(
       }
     });
 
-    leanTransactions.forEach((transaction) => {
+    summaryTransactions.forEach((transaction) => {
       if (transaction.voided) return;
       if (!isBalanceDiscountTransaction(transaction)) return;
       totalProfit -= balanceDiscountProfitDeduction(transaction.totalAmount);
     });
 
-    const netBalance = normalizeZero(-customer.ledgerBalance.toNumber());
+    const netBalance = isFiltered
+      ? normalizeZero(-timeline.closingBalance)
+      : normalizeZero(-customer.ledgerBalance.toNumber());
 
     const pageLean = displayTransactions.slice(skip, skip + limit);
     const pageIds = pageLean.map((t) => t.id);
@@ -210,10 +244,16 @@ export async function GET(
       transactions: paginatedTransactions,
       summary: {
         netBalance,
-        totalIn,
-        totalOut,
-        totalProfit,
+        totalIn: normalizeZero(totalIn),
+        totalOut: normalizeZero(totalOut),
+        totalProfit: normalizeZero(totalProfit),
         ledgerBalance: customer.ledgerBalance.toNumber(),
+        isFiltered,
+        hasStartDate: timeline.hasStartDate,
+        hasEndDate: timeline.hasEndDate,
+        openingBalance: normalizeZero(-timeline.openingBalance),
+        periodNetChange: normalizeZero(-timeline.periodBalanceImpact),
+        closingBalance: normalizeZero(-timeline.closingBalance),
       },
       pagination: {
         page,
