@@ -78,6 +78,7 @@ interface B2CCustomer {
     securityAmount: number;
     issueDate: string;
     isReturned: boolean;
+    initialGasPending?: number;
   }[];
 }
 

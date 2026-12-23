@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/db';
-import { CylinderStatus } from '@prisma/client';
+import { CylinderStatus, Prisma } from '@prisma/client';
+import { parseInitialFillAllocations } from '@/lib/b2c-cylinder-inventory';
 import { logActivity, ActivityAction } from '@/lib/activityLogger';
 import {
   notifyUserActivity,
@@ -98,6 +99,62 @@ export async function POST(
         }
       });
 
+      // 2b. Reverse gas items' initial fill allocations and refill swaps (EMPTY -> FULL)
+      if (transaction.gasItems && transaction.gasItems.length > 0) {
+        for (const gasItem of transaction.gasItems) {
+          const allocations = parseInitialFillAllocations(gasItem.initialFillAllocations);
+          for (const alloc of allocations) {
+            const holding = await tx.b2CCylinderHolding.findUnique({
+              where: { id: alloc.holdingId },
+              select: { id: true, quantity: true, initialGasPending: true },
+            });
+            if (holding) {
+              await tx.b2CCylinderHolding.update({
+                where: { id: holding.id },
+                data: {
+                  initialGasPending: Math.min(holding.quantity, holding.initialGasPending + alloc.quantity),
+                },
+              });
+            }
+          }
+
+          const swapQty = Number(gasItem.refillSwapQuantity) || 0;
+          if (swapQty > 0) {
+            const swapVariantWhere = buildPrismaCylinderVariantWhere(
+              gasItem.cylinderType,
+              gasItem.cylinderVariantKey,
+            );
+            const emptyCylinders = await tx.cylinder.findMany({
+              where: {
+                ...swapVariantWhere,
+                currentStatus: CylinderStatus.EMPTY,
+                location: 'Store - Ready for Refill',
+                ...regionScopedWhere(inventoryRegionId),
+              },
+              orderBy: { updatedAt: 'desc' },
+              take: swapQty,
+            });
+
+            if (emptyCylinders.length < swapQty) {
+              throw new Error(
+                `Cannot undo: this bill swapped ${swapQty} × ${getCylinderTypeDisplayName(gasItem.cylinderType)} (Full → Empty), but only ${emptyCylinders.length} empty cylinder(s) remain in store (the rest were refilled or moved).`,
+              );
+            }
+
+            await tx.cylinder.updateMany({
+              where: {
+                id: { in: emptyCylinders.slice(0, swapQty).map((c) => c.id) },
+              },
+              data: {
+                currentStatus: CylinderStatus.FULL,
+                location: 'Store - Ready for Sale',
+              },
+            });
+            console.log(`✅ Reversed gas refill swap: ${swapQty} ${gasItem.cylinderType} cylinder(s) back to FULL`);
+          }
+        }
+      }
+
       // 3. Reverse security items (cylinder holdings)
       if (transaction.securityItems && transaction.securityItems.length > 0) {
         for (const item of transaction.securityItems) {
@@ -145,16 +202,50 @@ export async function POST(
 
             // Delete cylinder holding records for this transaction
             // Match by customer, cylinder type, and issue date (transaction date)
-            const deletedHoldings = await tx.b2CCylinderHolding.deleteMany({
-              where: {
-                customerId: transaction.customerId,
-                cylinderType: item.cylinderType,
-                issueDate: transaction.date,
-                isReturned: false,
-                ...(item.cylinderVariantKey?.trim()
-                  ? { cylinderVariantKey: item.cylinderVariantKey.trim() }
-                  : { cylinderVariantKey: null }),
+            const holdingDeleteWhere = {
+              customerId: transaction.customerId,
+              cylinderType: item.cylinderType,
+              issueDate: transaction.date,
+              isReturned: false,
+              ...(item.cylinderVariantKey?.trim()
+                ? { cylinderVariantKey: item.cylinderVariantKey.trim() }
+                : { cylinderVariantKey: null }),
+            };
+
+            const candidateHoldings = await tx.b2CCylinderHolding.findMany({
+              where: holdingDeleteWhere,
+              select: { id: true },
+            });
+
+            if (candidateHoldings.length > 0) {
+              const candidateIdSet = new Set(candidateHoldings.map((h) => h.id));
+              const otherGasItems = await tx.b2CTransactionGasItem.findMany({
+                where: {
+                  transaction: {
+                    customerId: transaction.customerId,
+                    voided: false,
+                    id: { not: transactionId },
+                  },
+                  initialFillAllocations: { not: Prisma.DbNull },
+                },
+                select: {
+                  initialFillAllocations: true,
+                  transaction: { select: { billSno: true } },
+                },
+              });
+
+              for (const otherItem of otherGasItems) {
+                const otherAllocs = parseInitialFillAllocations(otherItem.initialFillAllocations);
+                if (otherAllocs.some((a) => candidateIdSet.has(a.holdingId))) {
+                  throw new Error(
+                    `Cannot undo: Bill #${otherItem.transaction.billSno} used this security deposit's initial full cylinder. Undo Bill #${otherItem.transaction.billSno} first.`,
+                  );
+                }
               }
+            }
+
+            const deletedHoldings = await tx.b2CCylinderHolding.deleteMany({
+              where: holdingDeleteWhere,
             });
             console.log(`✅ Deleted ${deletedHoldings.count} cylinder holding record(s) for ${cylinderType}`);
           } else {
@@ -311,7 +402,7 @@ export async function POST(
         }
       }
 
-      // Note: Gas items don't affect inventory (they're just refills), so nothing to reverse there
+      // Note: Gas items' refill swaps and initial fill allocations were reversed in step 2b above.
     });
 
     const activityRegionId = inventoryRegionId ?? regionId;

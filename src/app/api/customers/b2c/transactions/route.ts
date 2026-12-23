@@ -8,7 +8,8 @@ import {
   buildPrismaCylinderVariantWhere,
   parseCylinderVariantKey,
 } from '@/lib/cylinder-variant-key';
-import { CylinderStatus } from '@prisma/client';
+import { CylinderStatus, Prisma } from '@prisma/client';
+import { B2cInitialFillAllocation } from '@/lib/b2c-cylinder-inventory';
 import { logActivity, ActivityAction } from '@/lib/activityLogger';
 import {
   notifyUserActivity,
@@ -28,6 +29,7 @@ interface TransactionGasItem {
   quantity: number;
   pricePerItem: number;
   costPrice?: number;
+  forceRefillSwap?: boolean;
 }
 
 interface TransactionSecurityItem {
@@ -257,37 +259,8 @@ export async function POST(request: NextRequest) {
         }
       });
 
-      // Create gas items with cost and profit tracking
-      if (gasItems.length > 0) {
-        await tx.b2CTransactionGasItem.createMany({
-          data: gasItems.map((item: TransactionGasItem) => {
-            const totalPrice = item.pricePerItem * item.quantity;
-            const costPrice = item.costPrice || 0;
-            const totalCost = costPrice * item.quantity;
-            const profitMargin = calculateGasLineProfit({
-              pricePerItem: item.pricePerItem,
-              quantity: item.quantity,
-              costPrice,
-              capacityKg: gasItemCapacityKg(item),
-              marginPerKg: customer.marginCategory
-                ? Number(customer.marginCategory.marginPerKg)
-                : null,
-            });
-
-            return {
-              transactionId: newTransaction.id,
-              cylinderType: item.cylinderType,
-              cylinderVariantKey: item.cylinderVariantKey?.trim() || null,
-              quantity: item.quantity,
-              pricePerItem: item.pricePerItem,
-              totalPrice,
-              costPrice,
-              totalCost,
-              profitMargin
-            };
-          })
-        });
-      }
+      // Track holdings created in THIS transaction so same-bill gas fills consume them before prior pending fills.
+      const sameBillHoldingIds = new Set<string>();
 
       // Create security items and cylinder holdings
       if (securityItems.length > 0) {
@@ -342,16 +315,18 @@ export async function POST(request: NextRequest) {
 
             // Create cylinder holding record (shown in Current Cylinder Holdings card)
             // Region scope is inherited via the customer relation
-            await tx.b2CCylinderHolding.create({
+            const createdHolding = await tx.b2CCylinderHolding.create({
               data: {
                 customerId,
                 cylinderType: item.cylinderType,
                 cylinderVariantKey: variantKeyStored,
                 quantity: item.quantity,
+                initialGasPending: item.quantity,
                 securityAmount: item.pricePerItem,
                 issueDate: new Date(date),
               }
             });
+            sameBillHoldingIds.add(createdHolding.id);
 
             console.log(`[B2C] Security deposit: Deducted ${item.quantity} ${cylinderType} cylinder(s) from inventory (FULL → WITH_CUSTOMER) and created holding record`);
           } else {
@@ -419,6 +394,147 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // Create gas items with cost/profit tracking and exact cylinder refill swap accounting.
+      // Runs after security items so same-bill deposits already exist and returned holdings are closed.
+      if (gasItems.length > 0) {
+        const gasItemRows: Prisma.B2CTransactionGasItemCreateManyInput[] = [];
+
+        for (const item of gasItems) {
+          const totalPrice = item.pricePerItem * item.quantity;
+          const costPrice = item.costPrice || 0;
+          const totalCost = costPrice * item.quantity;
+          const profitMargin = calculateGasLineProfit({
+            pricePerItem: item.pricePerItem,
+            quantity: item.quantity,
+            costPrice,
+            capacityKg: gasItemCapacityKg(item),
+            marginPerKg: customer.marginCategory
+              ? Number(customer.marginCategory.marginPerKg)
+              : null,
+          });
+
+          const allocations: B2cInitialFillAllocation[] = [];
+          let refillSwapQuantity = 0;
+
+          if (item.cylinderType && item.quantity > 0) {
+            const pendingHoldings = await tx.b2CCylinderHolding.findMany({
+              where: {
+                ...b2cActiveHoldingFilter(
+                  customerId,
+                  item.cylinderType,
+                  item.cylinderVariantKey,
+                ),
+                initialGasPending: { gt: 0 },
+              },
+              orderBy: [{ issueDate: 'asc' }, { id: 'asc' }],
+            });
+
+            const sameBillHoldings = pendingHoldings.filter((h) => sameBillHoldingIds.has(h.id));
+            const priorHoldings = pendingHoldings.filter((h) => !sameBillHoldingIds.has(h.id));
+
+            let remainingQty = Math.floor(Number(item.quantity) || 0);
+
+            // 1. Consume same-bill deposit pending fills first (already moved FULL -> WITH_CUSTOMER)
+            for (const holding of sameBillHoldings) {
+              if (remainingQty <= 0) break;
+              const take = Math.min(remainingQty, holding.initialGasPending);
+              if (take <= 0) continue;
+              await tx.b2CCylinderHolding.update({
+                where: { id: holding.id },
+                data: { initialGasPending: holding.initialGasPending - take },
+              });
+              allocations.push({ holdingId: holding.id, quantity: take });
+              remainingQty -= take;
+            }
+
+            // 2. Consume or settle prior-bill deposit pending fills
+            if (remainingQty > 0 && priorHoldings.length > 0) {
+              if (item.forceRefillSwap) {
+                let toSettle = remainingQty;
+                for (const holding of priorHoldings) {
+                  if (toSettle <= 0) break;
+                  const take = Math.min(toSettle, holding.initialGasPending);
+                  if (take <= 0) continue;
+                  await tx.b2CCylinderHolding.update({
+                    where: { id: holding.id },
+                    data: { initialGasPending: holding.initialGasPending - take },
+                  });
+                  allocations.push({ holdingId: holding.id, quantity: take });
+                  toSettle -= take;
+                }
+              } else {
+                for (const holding of priorHoldings) {
+                  if (remainingQty <= 0) break;
+                  const take = Math.min(remainingQty, holding.initialGasPending);
+                  if (take <= 0) continue;
+                  await tx.b2CCylinderHolding.update({
+                    where: { id: holding.id },
+                    data: { initialGasPending: holding.initialGasPending - take },
+                  });
+                  allocations.push({ holdingId: holding.id, quantity: take });
+                  remainingQty -= take;
+                }
+              }
+            }
+
+            // 3. Any remaining quantity is a refill swap (FULL -> EMPTY)
+            refillSwapQuantity = remainingQty;
+            if (refillSwapQuantity > 0) {
+              const variantWhere = buildPrismaCylinderVariantWhere(
+                item.cylinderType,
+                item.cylinderVariantKey,
+              );
+              const availableFullCylinders = await tx.cylinder.findMany({
+                where: {
+                  ...variantWhere,
+                  currentStatus: CylinderStatus.FULL,
+                  ...regionScopedWhere(regionId),
+                },
+                take: refillSwapQuantity,
+              });
+
+              if (availableFullCylinders.length < refillSwapQuantity) {
+                throw new Error(
+                  `Insufficient inventory: Only ${availableFullCylinders.length} ${item.cylinderType} full cylinder(s) available, but ${refillSwapQuantity} requested for refill swap`,
+                );
+              }
+
+              await tx.cylinder.updateMany({
+                where: {
+                  id: { in: availableFullCylinders.map((c) => c.id) },
+                },
+                data: {
+                  currentStatus: CylinderStatus.EMPTY,
+                  location: 'Store - Ready for Refill',
+                },
+              });
+
+              console.log(
+                `[B2C] Gas refill swap: Moved ${refillSwapQuantity} ${item.cylinderType} cylinder(s) (FULL → EMPTY)`,
+              );
+            }
+          }
+
+          gasItemRows.push({
+            transactionId: newTransaction.id,
+            cylinderType: item.cylinderType || '',
+            cylinderVariantKey: item.cylinderVariantKey?.trim() || null,
+            quantity: item.quantity,
+            pricePerItem: item.pricePerItem,
+            totalPrice,
+            costPrice,
+            totalCost,
+            profitMargin,
+            refillSwapQuantity,
+            ...(allocations.length > 0
+              ? { initialFillAllocations: allocations as unknown as Prisma.InputJsonValue }
+              : {}),
+          });
+        }
+
+        await tx.b2CTransactionGasItem.createMany({ data: gasItemRows });
+      }
+
       // Create accessory items with cost and profit tracking
       if (accessoryItems.length > 0) {
         await tx.b2CTransactionAccessoryItem.createMany({
@@ -446,13 +562,8 @@ export async function POST(request: NextRequest) {
 
       // ===== INVENTORY INTEGRATION =====
 
-      // 1. Gas purchases (refills) - NO inventory deduction
-      // NOTE: Customer already owns the cylinder body from security deposit
-      // Gas purchase is just a refill, the cylinder is already with the customer
-      // No inventory change needed - cylinder status remains WITH_CUSTOMER
-      if (gasItems.length > 0) {
-        console.log(`[B2C] Gas purchase (refill): ${gasItems.reduce((sum: number, item: TransactionGasItem) => sum + item.quantity, 0)} cylinder(s) refilled - NO inventory deduction (customer already owns cylinder body from security deposit)`);
-      }
+      // 1. Gas refill swaps (FULL -> EMPTY) are applied above during gas item creation
+      //    after security deposit holdings (same-bill and prior-bill) are accounted for.
 
       // 2. Return cylinders back to inventory when customer returns them
       if (securityItems.length > 0) {

@@ -18,6 +18,7 @@ import { useInventoryValidation } from '@/hooks/useInventoryValidation';
 import { ProfessionalAccessorySelector, AccessoryItem } from '@/components/ui/ProfessionalAccessorySelector';
 import { getCylinderWeight, getCapacityFromTypeString, getCylinderTypeDisplayName } from '@/lib/cylinder-utils';
 import { buildCylinderVariantKey, parseCylinderVariantKey } from '@/lib/cylinder-variant-key';
+import { computeB2cInventoryPlan } from '@/lib/b2c-cylinder-inventory';
 import { CustomSelect } from '@/components/ui/select-custom';
 import { todayLocalDate } from '@/lib/financial-period';
 import { PAYMENT_METHOD_OPTIONS } from '@/lib/payment-methods';
@@ -37,6 +38,7 @@ interface GasItem {
     quantity: number | '';
     pricePerItem: number | '';
     costPrice: number;
+    forceRefillSwap?: boolean;
 }
 
 interface SecurityItem {
@@ -191,7 +193,7 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
     };
 
     const addGasItem = () => {
-        setGasItems([...gasItems, { cylinderType: '', cylinderVariantKey: '', quantity: '', pricePerItem: '', costPrice: 0 }]);
+        setGasItems([...gasItems, { cylinderType: '', cylinderVariantKey: '', quantity: '', pricePerItem: '', costPrice: 0, forceRefillSwap: false }]);
     };
 
     const removeGasItem = (index: number) => {
@@ -208,6 +210,7 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
             const inventoryType = inventoryCylinderTypes.find(t => t.variantKey === value);
             const cylinderType = inventoryType?.cylinderType ?? '';
             updated[index].cylinderType = cylinderType;
+            updated[index].forceRefillSwap = false;
             let calculatedPrice = 0;
             const costBase118 =
                 Number(pricingInfo?.costBasePrice?.price118kg ?? pricingInfo?.plantPrice?.price118kg) || 0;
@@ -348,6 +351,7 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
         quantity?: number | string;
         securityAmount?: number | string;
         isReturned?: boolean;
+        initialGasPending?: number;
     }
 
     function compareHoldingsNewestFirst(a: ModalHoldingLike, b: ModalHoldingLike): number {
@@ -410,6 +414,45 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
             list.map((t) => [t.variantKey, Math.max(0, Number(t.fullCount) || 0)])
         );
     }, [inventoryCylinderTypes]);
+
+    const priorPendingByVariant = useMemo(() => {
+        const map = new Map<string, number>();
+        if (!customer?.cylinderHoldings) return map;
+        for (const h of customer.cylinderHoldings as ModalHoldingLike[]) {
+            if (h.isReturned) continue;
+            const pending = Math.max(0, Math.floor(Number(h.initialGasPending) || 0));
+            if (pending <= 0) continue;
+            const vk = b2cModalHoldingKey(h);
+            map.set(vk, (map.get(vk) ?? 0) + pending);
+        }
+        return map;
+    }, [customer?.cylinderHoldings]);
+
+    const depositQtyByVariant = useMemo(() => {
+        const map = new Map<string, number>();
+        for (const item of securityItems) {
+            if (item.isReturn || !item.cylinderVariantKey) continue;
+            const qty = Math.max(0, Math.floor(Number(item.quantity) || 0));
+            if (qty <= 0) continue;
+            map.set(item.cylinderVariantKey, (map.get(item.cylinderVariantKey) ?? 0) + qty);
+        }
+        return map;
+    }, [securityItems]);
+
+    const inventoryPlan = useMemo(
+        () =>
+            computeB2cInventoryPlan({
+                gasItems: gasItems.map((g) => ({
+                    cylinderType: g.cylinderType,
+                    cylinderVariantKey: g.cylinderVariantKey,
+                    quantity: Number(g.quantity) || 0,
+                    forceRefillSwap: Boolean(g.forceRefillSwap),
+                })),
+                depositQtyByVariant,
+                priorPendingByVariant,
+            }),
+        [gasItems, depositQtyByVariant, priorPendingByVariant],
+    );
 
     const getRemainingDepositStockForRow = (
         items: SecurityItem[],
@@ -616,10 +659,10 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
             }
         }
 
-        for (const [vk, requested] of depositByVariant.entries()) {
+        for (const [vk, requiredFull] of inventoryPlan.requiredFullByVariant.entries()) {
             const availableStock = stockByVariantKey.get(vk) ?? 0;
-            if (requested > availableStock) {
-                setError(`Cannot deposit ${requested} × ${formatVariantLabel(vk)} — only ${availableStock} full cylinder(s) in stock`);
+            if (requiredFull > availableStock) {
+                setError(`Insufficient stock for ${formatVariantLabel(vk)} — need ${requiredFull} full cylinder(s), only ${availableStock} in stock`);
                 return false;
             }
         }
@@ -747,12 +790,13 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
                 discountAmount,
                 paymentMethod,
                 notes: notes || null,
-                gasItems: gasItems.filter(item => item.cylinderType && item.cylinderVariantKey && Number(item.quantity) > 0).map(({ cylinderType, cylinderVariantKey, quantity, pricePerItem, costPrice }) => ({
+                gasItems: gasItems.filter(item => item.cylinderType && item.cylinderVariantKey && Number(item.quantity) > 0).map(({ cylinderType, cylinderVariantKey, quantity, pricePerItem, costPrice, forceRefillSwap }) => ({
                     cylinderType,
                     cylinderVariantKey,
                     quantity: Number(quantity),
                     pricePerItem: Number(pricePerItem),
                     costPrice,
+                    forceRefillSwap: Boolean(forceRefillSwap),
                 })),
                 securityItems: securityItems.filter(item => item.cylinderType && item.cylinderVariantKey && Number(item.quantity) > 0).map(({ cylinderType, cylinderVariantKey, quantity, pricePerItem, isReturn }) => ({
                     cylinderType,
@@ -952,6 +996,71 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
                                                                     className="h-9 text-sm"
                                                                 />
                                                             </div>
+                                                            {item.cylinderVariantKey && (() => {
+                                                                const rowPlan = inventoryPlan.rows[index];
+                                                                const qty = Number(item.quantity) || 0;
+                                                                const availableFull = stockByVariantKey.get(item.cylinderVariantKey) ?? 0;
+                                                                const requiredFull = inventoryPlan.requiredFullByVariant.get(item.cylinderVariantKey) ?? 0;
+                                                                const stockShort = availableFull === 0 || (qty > 0 && requiredFull > availableFull);
+                                                                const initialCount = (rowPlan?.coveredBySameBillDeposit ?? 0) + (rowPlan?.coveredByPriorDeposit ?? 0);
+                                                                const swapCount = rowPlan?.refillSwapQuantity ?? 0;
+                                                                const holdingsCount = getAvailableHoldings(item.cylinderVariantKey);
+                                                                const hasSameBillDeposit = (depositQtyByVariant.get(item.cylinderVariantKey) ?? 0) > 0;
+
+                                                                return (
+                                                                    <div className="mt-1 space-y-0.5">
+                                                                        <div className={`text-[10px] ${stockShort ? 'text-red-500 font-semibold' : 'text-gray-400'}`}>
+                                                                            Stock: {availableFull}
+                                                                            {qty > 0 && requiredFull > availableFull && ` (need ${requiredFull})`}
+                                                                        </div>
+                                                                        {qty > 0 && rowPlan && (
+                                                                            <>
+                                                                                {swapCount === 0 && rowPlan.coveredByPriorDeposit === 0 && (
+                                                                                    <div className="text-[10px] text-blue-600">
+                                                                                        Issued with security deposit (Full → Customer)
+                                                                                    </div>
+                                                                                )}
+                                                                                {swapCount === 0 && rowPlan.coveredBySameBillDeposit === 0 && rowPlan.coveredByPriorDeposit > 0 && (
+                                                                                    <div className="text-[10px] text-blue-600">
+                                                                                        Initial fill for prior security deposit (no empty swap)
+                                                                                    </div>
+                                                                                )}
+                                                                                {swapCount === 0 && rowPlan.coveredBySameBillDeposit > 0 && rowPlan.coveredByPriorDeposit > 0 && (
+                                                                                    <div className="text-[10px] text-blue-600">
+                                                                                        {rowPlan.coveredBySameBillDeposit} same-bill deposit · {rowPlan.coveredByPriorDeposit} prior deposit (no empty swap)
+                                                                                    </div>
+                                                                                )}
+                                                                                {initialCount === 0 && swapCount > 0 && (
+                                                                                    <div className="text-[10px] text-gray-500">
+                                                                                        Refill swap ({swapCount} Full → Empty)
+                                                                                    </div>
+                                                                                )}
+                                                                                {initialCount > 0 && swapCount > 0 && (
+                                                                                    <div className="text-[10px] text-gray-600">
+                                                                                        {initialCount} initial fill · {swapCount} refill swap (Full → Empty)
+                                                                                    </div>
+                                                                                )}
+                                                                                {initialCount === 0 && swapCount > 0 && holdingsCount === 0 && !hasSameBillDeposit && (
+                                                                                    <div className="text-[10px] text-amber-700">
+                                                                                        No holding yet — add Security Deposit below if first-time customer
+                                                                                    </div>
+                                                                                )}
+                                                                            </>
+                                                                        )}
+                                                                        {rowPlan?.hasPriorPendingAvailable && (
+                                                                            <label className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-amber-800 cursor-pointer select-none">
+                                                                                <input
+                                                                                    type="checkbox"
+                                                                                    checked={Boolean(item.forceRefillSwap)}
+                                                                                    onChange={(e) => updateGasItem(index, 'forceRefillSwap', e.target.checked)}
+                                                                                    className="h-3.5 w-3.5 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                                                                                />
+                                                                                <span>Customer returned empty (Refill swap)</span>
+                                                                            </label>
+                                                                        )}
+                                                                    </div>
+                                                                );
+                                                            })()}
                                                         </TableCell>
                                                         <TableCell className="py-2 align-top">
                                                             <Input
