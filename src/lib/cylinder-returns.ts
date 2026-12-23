@@ -16,6 +16,7 @@ export interface CylinderReturnItem {
  * - B2B empty returns (RETURN_EMPTY transactions and empties returned inside a SALE)
  * - B2B buybacks (cylinders returned with remaining gas for credit)
  * - B2C security returns (customer hands the cylinder back for a security refund)
+ * - B2C gas refill swaps (customer hands back an empty cylinder in exchange for a full refill; refillSwapQuantity > 0)
  * Voided transactions are excluded. Classification matches `splitB2bCylinderItems`.
  */
 export async function getCylinderReturnsData({
@@ -29,7 +30,7 @@ export async function getCylinderReturnsData({
 }): Promise<CylinderReturnItem[]> {
     const txRegionScope = regionId ? { regionId } : {};
 
-    const [b2bItems, b2cReturns, cylinderTypes] = await Promise.all([
+    const [b2bItems, b2cReturns, b2cRefillSwaps, cylinderTypes] = await Promise.all([
         prisma.b2BTransactionItem.findMany({
             where: {
                 cylinderType: { not: null },
@@ -65,6 +66,21 @@ export async function getCylinderReturnsData({
                 },
             },
             select: { cylinderType: true, cylinderVariantKey: true, quantity: true },
+        }),
+        prisma.b2CTransactionGasItem.findMany({
+            where: {
+                refillSwapQuantity: { gt: 0 },
+                transaction: {
+                    date: { gte: startDate, lte: endDate },
+                    voided: false,
+                    ...txRegionScope,
+                },
+            },
+            select: {
+                cylinderType: true,
+                cylinderVariantKey: true,
+                refillSwapQuantity: true,
+            },
         }),
         prisma.cylinder.findMany({
             where: regionScopedWhere(regionId),
@@ -116,6 +132,10 @@ export async function getCylinderReturnsData({
 
     b2cReturns.forEach((item) => {
         add(item.cylinderType, item.cylinderVariantKey, 'Empty', item.quantity);
+    });
+
+    b2cRefillSwaps.forEach((item) => {
+        add(item.cylinderType, item.cylinderVariantKey, 'Empty', item.refillSwapQuantity);
     });
 
     return Array.from(totals.values())
