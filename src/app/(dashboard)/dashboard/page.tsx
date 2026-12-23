@@ -439,6 +439,9 @@ export default function DashboardPage() {
 
   if (!stats) return null;
 
+  const periodExpenses = stats.kpis.rangeExpenses || 0;
+  const periodSalaries = stats.kpis.rangeSalaries || 0;
+
   return (
     <div className="space-y-4 max-w-[1600px] mx-auto pb-6">
       {/* Header & Filters */}
@@ -546,8 +549,13 @@ export default function DashboardPage() {
           </div>
           <CardContent className="p-3 relative z-10 min-w-0">
             <p className="text-xs font-medium text-rose-100 mb-1 truncate">Period Expenses</p>
-            <h3 className="text-xl font-bold text-white truncate md:overflow-visible md:whitespace-normal md:text-clip 2xl:text-sm leading-tight tabular-nums">{formatCurrency(stats.kpis.rangeExpenses)}</h3>
-            <p className="text-[10px] text-rose-200 mt-1 truncate">Office & daily</p>
+            <h3 className="text-xl font-bold text-white truncate md:overflow-visible md:whitespace-normal md:text-clip 2xl:text-sm leading-tight tabular-nums">{formatCurrency(periodExpenses + periodSalaries)}</h3>
+            <p
+              className="text-[10px] text-rose-100 mt-1 truncate tabular-nums"
+              title={`Expenses ${formatCurrency(periodExpenses)} + Salaries ${formatCurrency(periodSalaries)}`}
+            >
+              Exp {formatCurrency(periodExpenses)} + Sal {formatCurrency(periodSalaries)}
+            </p>
           </CardContent>
         </Card>
 
