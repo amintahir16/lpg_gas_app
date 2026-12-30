@@ -95,23 +95,13 @@ export async function GET(request: NextRequest) {
                 lastPaidDate: totals?.lastPaidDate || null,
             };
         });
-        // Salary history for the same period (reasonable limit)
-        const history = await prisma.salaryRecord.findMany({
-            where: salaryWhere,
-            take: 50,
-            orderBy: { paidDate: 'desc' },
-            include: {
-                user: {
-                    select: { id: true, name: true, firstName: true, lastName: true, role: true },
-                },
-            },
-        });
         const totalPaid = salaryRecords.reduce((sum, s) => sum + Number(s.amount), 0);
         const totalEmployees = users.length;
         const paidCount = paidUserIds.size;
         return NextResponse.json({
             employees,
-            history: history.map((h) => ({
+            // Reuse the full period query above so history totals match Salary Status & Team Management.
+            history: salaryRecords.map((h) => ({
                 id: h.id,
                 userId: h.userId,
                 employeeName: h.user.name || `${h.user.firstName || ''} ${h.user.lastName || ''}`.trim(),
