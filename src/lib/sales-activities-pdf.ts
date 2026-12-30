@@ -90,22 +90,26 @@ export function buildSalesActivitiesPdf(input: SalesActivitiesPdfInput): Blob {
     a.title === 'B2B Sale' ||
     a.title.startsWith('B2C') ||
     a.title === 'Loose Gas Sale';
+  const isPaymentRow = (a: SalesActivityPdfRow) =>
+    a.paymentStatus === 'RECEIVED' || a.title === 'B2B Payment';
   const revenueRows = input.activities.filter(isRevenueRow);
   const totalSales = revenueRows.reduce((s, a) => s + a.totalAmount, 0);
   const totalPaidOnSales = revenueRows.reduce((s, a) => s + a.paidAmount, 0);
   const totalUnpaidOnSales = revenueRows.reduce((s, a) => s + a.unpaidAmount, 0);
   const totalPayments = input.activities
-    .filter((a) => a.paymentStatus === 'RECEIVED' || a.title === 'B2B Payment')
-    .reduce((s, a) => s + a.totalAmount, 0);
+    .filter(isPaymentRow)
+    .reduce((s, a) => s + (a.paidAmount || a.totalAmount || 0), 0);
+  const totalCashIn = totalPaidOnSales + totalPayments;
 
   autoTable(doc, {
     startY: y,
-    head: [['Sales Total (incl. retention)', 'Payments Received', 'Paid on Sales', 'Still Unpaid']],
+    head: [['Sales Total (incl. retention)', 'Paid on Sales', 'Unpaid at Sale', 'Direct Payments', 'Total Cash In']],
     body: [[
       formatRs(totalSales),
-      formatRs(totalPayments),
       formatRs(totalPaidOnSales),
       formatRs(totalUnpaidOnSales),
+      formatRs(totalPayments),
+      formatRs(totalCashIn),
     ]],
     styles: { fontSize: 8, cellPadding: 2, halign: 'center' },
     headStyles: { fillColor: [30, 64, 175], textColor: 255, halign: 'center' },
@@ -116,7 +120,7 @@ export function buildSalesActivitiesPdf(input: SalesActivitiesPdfInput): Blob {
   doc.setFontSize(7);
   doc.setTextColor(100);
   doc.text(
-    'Paid/Unpaid reflects each sale\'s recorded payment status. Direct payment rows are cash-in only (not added to Sales Total).',
+    'Paid/Unpaid on sale rows reflects payment recorded at sale time. Direct B2B payment rows show cash received only (— in Total/Unpaid) and never inflate Sales Total.',
     pageWidth / 2,
     y,
     { align: 'center' }
@@ -151,33 +155,66 @@ export function buildSalesActivitiesPdf(input: SalesActivitiesPdfInput): Blob {
     ]],
     body:
       input.activities.length > 0
-        ? input.activities.map((a) => [
-          a.title,
-          a.customerName,
-          a.billSno || '—',
-          formatRs(a.totalAmount),
-          formatRs(a.paidAmount),
-          formatRs(a.unpaidAmount),
-          statusLabel(a.paymentStatus),
-          a.recordedBy || '—',
-          formatWhen(a.time),
-          a.description || '—',
-        ])
+        ? input.activities.map((a) => {
+          const payment = isPaymentRow(a);
+          return [
+            a.title,
+            a.customerName,
+            a.billSno || '—',
+            payment ? '—' : formatRs(a.totalAmount),
+            formatRs(payment ? (a.paidAmount || a.totalAmount) : a.paidAmount),
+            payment ? '—' : formatRs(a.unpaidAmount),
+            statusLabel(a.paymentStatus),
+            a.recordedBy || '—',
+            formatWhen(a.time),
+            a.description || '—',
+          ];
+        })
         : [['—', '—', '—', '—', '—', '—', '—', '—', '—', 'No activities']],
     foot:
       input.activities.length > 0
-        ? [[
-          'Sales total',
-          '',
-          '',
-          formatRs(columnTotal.total),
-          formatRs(columnTotal.paid),
-          formatRs(columnTotal.unpaid),
-          '',
-          '',
-          '',
-          '',
-        ]]
+        ? [
+          [
+            'Sales total',
+            '',
+            '',
+            formatRs(columnTotal.total),
+            formatRs(columnTotal.paid),
+            formatRs(columnTotal.unpaid),
+            '',
+            '',
+            '',
+            '',
+          ],
+          ...(totalPayments > 0
+            ? [
+              [
+                'Direct payments received',
+                '',
+                '',
+                '—',
+                formatRs(totalPayments),
+                '—',
+                '',
+                '',
+                '',
+                '',
+              ],
+              [
+                'Total cash received',
+                '',
+                '',
+                '—',
+                formatRs(totalCashIn),
+                '—',
+                '',
+                '',
+                '',
+                '',
+              ],
+            ]
+            : []),
+        ]
         : undefined,
     styles: { fontSize: 7, cellPadding: 1.5, overflow: 'linebreak' },
     headStyles: {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSession } from 'next-auth/react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -120,6 +120,10 @@ export default function DashboardPage() {
   const { data: session, status: sessionStatus } = useSession();
   const isSuperAdmin = session?.user?.role === 'SUPER_ADMIN';
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [periodActivities, setPeriodActivities] = useState<RecentActivity[] | null>(null);
+  const [activitiesPeriodLabel, setActivitiesPeriodLabel] = useState<string | null>(null);
+  const [activitiesLoading, setActivitiesLoading] = useState(false);
+  const activitiesReqIdRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -134,22 +138,34 @@ export default function DashboardPage() {
     [period, date, month, year]
   );
 
+  const displayedActivities = useMemo(
+    () => periodActivities ?? stats?.recentActivities ?? [],
+    [periodActivities, stats?.recentActivities]
+  );
+
   const activityColumnTotals = useMemo(() => {
-    const rows = stats?.recentActivities || [];
-    // Sales/retention only — payment rows are cash-in and must not double-count Total.
-    return rows.reduce(
+    const rows = displayedActivities;
+    // Keep sales totals separate from direct B2B cash-in so every column sums cleanly to its footer.
+    const totals = rows.reduce(
       (acc, a) => {
         const isPayment =
           a.type === 'b2b_payment' || a.paymentStatus === 'RECEIVED';
-        if (isPayment) return acc;
-        acc.total += a.totalAmount ?? a.amount ?? 0;
-        acc.paid += a.paidAmount ?? 0;
-        acc.unpaid += a.unpaidAmount ?? 0;
+        if (isPayment) {
+          acc.directPayments += a.paidAmount ?? a.totalAmount ?? a.amount ?? 0;
+          return acc;
+        }
+        acc.salesTotal += a.totalAmount ?? a.amount ?? 0;
+        acc.salesPaid += a.paidAmount ?? 0;
+        acc.salesUnpaid += a.unpaidAmount ?? 0;
         return acc;
       },
-      { total: 0, paid: 0, unpaid: 0 }
+      { salesTotal: 0, salesPaid: 0, salesUnpaid: 0, directPayments: 0 }
     );
-  }, [stats?.recentActivities]);
+    return {
+      ...totals,
+      totalCashIn: totals.salesPaid + totals.directPayments,
+    };
+  }, [displayedActivities]);
 
   const cylindersSoldItems = useMemo(
     () =>
@@ -176,8 +192,38 @@ export default function DashboardPage() {
       setLoading(false);
       return;
     }
+    setPeriodActivities(null);
+    setActivitiesPeriodLabel(null);
     fetchDashboardStats();
+    loadAllPeriodActivities();
   }, [period, date, month, year, sessionStatus]);
+
+  const loadAllPeriodActivities = async () => {
+    const reqId = ++activitiesReqIdRef.current;
+    try {
+      setActivitiesLoading(true);
+      const params = new URLSearchParams(
+        buildFinancialPeriodQuery({ period, date, month, year })
+      );
+      const response = await fetch(
+        `/api/dashboard/sales-activities-report?${params.toString()}`
+      );
+      if (!response.ok) return;
+      const report = (await response.json()) as {
+        periodLabel?: string;
+        activities?: RecentActivity[];
+      };
+      if (reqId !== activitiesReqIdRef.current) return;
+      setPeriodActivities(report.activities || []);
+      setActivitiesPeriodLabel(report.periodLabel || null);
+    } catch (err) {
+      console.error('Failed to load full period activities:', err);
+    } finally {
+      if (reqId === activitiesReqIdRef.current) {
+        setActivitiesLoading(false);
+      }
+    }
+  };
 
   const fetchDashboardStats = async (retryCount = 0) => {
     try {
@@ -338,10 +384,32 @@ export default function DashboardPage() {
     });
   };
 
+  const getActivitiesReportForExport = async () => {
+    if (periodActivities !== null && !activitiesLoading) {
+      return {
+        periodLabel: activitiesPeriodLabel || stats?.label || periodLabel,
+        activities: periodActivities.map((a) => ({
+          title: a.title,
+          customerName: a.customerName || 'Unknown',
+          billSno: a.billSno,
+          totalAmount: a.totalAmount ?? a.amount,
+          paidAmount: a.paidAmount ?? 0,
+          unpaidAmount: a.unpaidAmount ?? 0,
+          paymentStatus: a.paymentStatus || 'UNPAID',
+          recordedBy: a.recordedBy || null,
+          time: a.transactionTime || a.time,
+          transactionTime: a.transactionTime,
+          description: a.description,
+        })),
+      };
+    }
+    return fetchSalesActivitiesReport();
+  };
+
   const handleDownloadActivities = async () => {
     try {
       setPdfBusy('download');
-      const report = await fetchSalesActivitiesReport();
+      const report = await getActivitiesReportForExport();
       const blob = buildActivitiesPdfBlobFromReport(report);
       const fileName = salesActivitiesPdfFileName(report.periodLabel || periodLabel);
       await downloadPdfBlob(blob, fileName);
@@ -356,7 +424,7 @@ export default function DashboardPage() {
   const handleShareActivities = async () => {
     try {
       setPdfBusy('share');
-      const report = await fetchSalesActivitiesReport();
+      const report = await getActivitiesReportForExport();
       const blob = buildActivitiesPdfBlobFromReport(report);
       const fileName = salesActivitiesPdfFileName(report.periodLabel || periodLabel);
       await sharePdfBlob({
@@ -467,7 +535,10 @@ export default function DashboardPage() {
             onYearChange={setYear}
           />
           <Button
-            onClick={() => fetchDashboardStats()}
+            onClick={() => {
+              fetchDashboardStats();
+              loadAllPeriodActivities();
+            }}
             variant="outline"
             size="sm"
             className="h-9"
@@ -925,12 +996,17 @@ export default function DashboardPage() {
                         <CardHeader className="pb-2">
                           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                             <div>
-                              <CardTitle className="text-base font-bold text-gray-900 flex items-center">
-                                <ClockIcon className="w-4 h-4 mr-1.5 text-gray-500" />
-                                Recent Sales Activities
+                              <CardTitle className="text-base font-bold text-gray-900 flex items-center gap-2">
+                                <ClockIcon className="w-4 h-4 text-gray-500" />
+                                Sales Activities
+                                <Badge variant="secondary" className="text-[10px] font-medium px-2 py-0.5">
+                                  {activitiesLoading
+                                    ? 'Loading all...'
+                                    : `${displayedActivities.length.toLocaleString()} record${displayedActivities.length === 1 ? '' : 's'}`}
+                                </Badge>
                               </CardTitle>
                               <CardDescription className="text-xs">
-                                Sales &amp; payments in {stats.label || periodLabel}.
+                                All sales &amp; payments in {stats.label || periodLabel}.
                               </CardDescription>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
@@ -964,9 +1040,9 @@ export default function DashboardPage() {
                           </div>
                         </CardHeader>
                         <CardContent>
-                          <div className="overflow-x-auto">
-                            <Table className="min-w-[880px] text-xs [&_th]:h-10 [&_th]:px-3 [&_td]:px-3 [&_td]:py-2.5">
-                              <TableHeader className="bg-gray-50/50">
+                          <div className="relative w-full max-h-[640px] overflow-auto rounded-md border border-gray-100">
+                            <table className="w-full caption-bottom min-w-[880px] text-xs [&_th]:h-10 [&_th]:px-3 [&_td]:px-3 [&_td]:py-2.5">
+                              <TableHeader className="sticky top-0 z-10 bg-gray-50">
                                 <TableRow>
                                   <TableHead className="font-semibold text-gray-700">Type</TableHead>
                                   <TableHead className="font-semibold text-gray-700">Customer</TableHead>
@@ -980,17 +1056,22 @@ export default function DashboardPage() {
                                 </TableRow>
                               </TableHeader>
                               <TableBody>
-                                {stats.recentActivities.length === 0 ? (
+                                {displayedActivities.length === 0 ? (
                                   <TableRow>
                                     <TableCell colSpan={9} className="text-center py-8 text-gray-500">
                                       No sales or payments found for this period.
                                     </TableCell>
                                   </TableRow>
                                 ) : (
-                                  stats.recentActivities.map((activity) => {
+                                  displayedActivities.map((activity) => {
                                     const pay = paymentStatusMeta(activity.paymentStatus);
+                                    const isPaymentRow =
+                                      activity.type === 'b2b_payment' ||
+                                      activity.paymentStatus === 'RECEIVED';
                                     const total = activity.totalAmount ?? activity.amount;
-                                    const paid = activity.paidAmount ?? 0;
+                                    const paid = isPaymentRow
+                                      ? (activity.paidAmount ?? activity.totalAmount ?? activity.amount ?? 0)
+                                      : (activity.paidAmount ?? 0);
                                     const unpaid = activity.unpaidAmount ?? 0;
                                     return (
                                       <TableRow key={activity.id} className="hover:bg-gray-50/50">
@@ -1017,17 +1098,21 @@ export default function DashboardPage() {
                                                 : 'B2B customer'}
                                           </div>
                                         </TableCell>
-                                        <TableCell className="text-right font-bold text-gray-900">
-                                          {formatCurrency(total)}
+                                        <TableCell
+                                          className={`text-right ${isPaymentRow ? 'text-gray-400' : 'font-bold text-gray-900'}`}
+                                        >
+                                          {isPaymentRow ? '—' : formatCurrency(total)}
                                         </TableCell>
                                         <TableCell className="text-right font-semibold text-emerald-700">
                                           {formatCurrency(paid)}
                                         </TableCell>
                                         <TableCell
-                                          className={`text-right font-semibold ${unpaid > 0 ? 'text-rose-700' : 'text-gray-400'
+                                          className={`text-right ${isPaymentRow
+                                            ? 'text-gray-400'
+                                            : `font-semibold ${unpaid > 0 ? 'text-rose-700' : 'text-gray-400'}`
                                             }`}
                                         >
-                                          {formatCurrency(unpaid)}
+                                          {isPaymentRow ? '—' : formatCurrency(unpaid)}
                                         </TableCell>
                                         <TableCell>
                                           <span
@@ -1064,29 +1149,55 @@ export default function DashboardPage() {
                                   })
                                 )}
                               </TableBody>
-                              {stats.recentActivities.length > 0 && (
-                                <TableFooter>
+                              {displayedActivities.length > 0 && (
+                                <TableFooter className="sticky bottom-0 z-10 bg-slate-50 shadow-[0_-1px_0_0_#e2e8f0]">
                                   <TableRow className="bg-slate-50 border-t-2 border-slate-200">
                                     <TableCell colSpan={2} className="font-bold text-gray-900">
                                       Sales total
                                     </TableCell>
                                     <TableCell className="text-right font-bold text-gray-900">
-                                      {formatCurrency(activityColumnTotals.total)}
+                                      {formatCurrency(activityColumnTotals.salesTotal)}
                                     </TableCell>
                                     <TableCell className="text-right font-bold text-emerald-700">
-                                      {formatCurrency(activityColumnTotals.paid)}
+                                      {formatCurrency(activityColumnTotals.salesPaid)}
                                     </TableCell>
                                     <TableCell
-                                      className={`text-right font-bold ${activityColumnTotals.unpaid > 0 ? 'text-rose-700' : 'text-gray-500'
+                                      className={`text-right font-bold ${activityColumnTotals.salesUnpaid > 0 ? 'text-rose-700' : 'text-gray-500'
                                         }`}
                                     >
-                                      {formatCurrency(activityColumnTotals.unpaid)}
+                                      {formatCurrency(activityColumnTotals.salesUnpaid)}
                                     </TableCell>
                                     <TableCell colSpan={4} />
                                   </TableRow>
+                                  {activityColumnTotals.directPayments > 0 && (
+                                    <>
+                                      <TableRow className="bg-slate-50">
+                                        <TableCell colSpan={2} className="font-medium text-gray-600">
+                                          Direct payments received
+                                        </TableCell>
+                                        <TableCell className="text-right text-gray-400">—</TableCell>
+                                        <TableCell className="text-right font-semibold text-emerald-700">
+                                          {formatCurrency(activityColumnTotals.directPayments)}
+                                        </TableCell>
+                                        <TableCell className="text-right text-gray-400">—</TableCell>
+                                        <TableCell colSpan={4} />
+                                      </TableRow>
+                                      <TableRow className="bg-emerald-50 border-t border-emerald-200">
+                                        <TableCell colSpan={2} className="font-bold text-emerald-900">
+                                          Total cash received
+                                        </TableCell>
+                                        <TableCell className="text-right text-gray-400">—</TableCell>
+                                        <TableCell className="text-right font-bold text-emerald-800">
+                                          {formatCurrency(activityColumnTotals.totalCashIn)}
+                                        </TableCell>
+                                        <TableCell className="text-right text-gray-400">—</TableCell>
+                                        <TableCell colSpan={4} />
+                                      </TableRow>
+                                    </>
+                                  )}
                                 </TableFooter>
                               )}
-                            </Table>
+                            </table>
                           </div>
                         </CardContent>
                       </Card>
