@@ -70,7 +70,6 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
     const [time, setTime] = useState(new Date().toTimeString().slice(0, 5));
     const [deliveryCharges, setDeliveryCharges] = useState<number | ''>('');
     const [discountInput, setDiscountInput] = useState(0);
-    const [deliveryCost, setDeliveryCost] = useState<number | ''>('');
     const [paymentMethod, setPaymentMethod] = useState('CASH');
     const [notes, setNotes] = useState('');
 
@@ -786,7 +785,6 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
                 date: new Date(date),
                 time: time ? new Date(`${date}T${time}`) : new Date(date),
                 deliveryCharges: Number(deliveryCharges),
-                deliveryCost: Number(deliveryCost),
                 discountAmount,
                 paymentMethod,
                 notes: notes || null,
@@ -912,25 +910,14 @@ export function B2CTransactionModal({ customerId, customerName, customer, onClos
                             </div>
                             <div>
                                 <label className="block text-xs font-semibold text-gray-600 mb-1">Delivery Charges</label>
-                                <div className="flex gap-2">
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        value={deliveryCharges}
-                                        onChange={(e) => setDeliveryCharges(e.target.value === '' ? '' : parseFloat(e.target.value))}
-                                        className="h-9 text-sm"
-                                        placeholder="Charge"
-                                    />
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        value={deliveryCost}
-                                        onChange={(e) => setDeliveryCost(e.target.value === '' ? '' : parseFloat(e.target.value))}
-                                        className="h-9 text-sm bg-gray-50"
-                                        placeholder="Cost"
-                                        title="Actual Delivery Cost (Internal)"
-                                    />
-                                </div>
+                                <Input
+                                    type="number"
+                                    min="0"
+                                    value={deliveryCharges}
+                                    onChange={(e) => setDeliveryCharges(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                                    className="h-9 text-sm"
+                                    placeholder="0"
+                                />
                             </div>
                         </div>
 

@@ -432,10 +432,12 @@ export default function B2CTransactionDetailPage() {
                 <span className="text-red-700">Accessory Cost:</span>
                 <span className="font-semibold text-red-700">Rs {transaction.accessoryItems.reduce((sum, item) => sum + Number(item.totalCost), 0).toFixed(2)}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-red-700">Delivery Cost:</span>
-                <span className="font-semibold text-red-700">Rs {Number(transaction.deliveryCost).toFixed(2)}</span>
-              </div>
+              {Number(transaction.deliveryCost) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-red-700">Delivery Cost:</span>
+                  <span className="font-semibold text-red-700">Rs {Number(transaction.deliveryCost).toFixed(2)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t pt-2">
                 <span className="font-semibold text-red-900">Total Cost:</span>
                 <span className="font-bold text-red-900">Rs {Number(transaction.totalCost).toFixed(2)}</span>
