@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 
-import { BanknotesIcon, BriefcaseIcon, CubeIcon, HomeIcon, UserGroupIcon } from '@heroicons/react/24/outline';
+import { BanknotesIcon, BriefcaseIcon, ChartBarIcon, CubeIcon, HomeIcon, UserGroupIcon } from '@heroicons/react/24/outline';
 import { TableSkeleton, StatCardsSkeleton } from '@/components/skeletons';
 
 interface Customer {
@@ -47,6 +48,7 @@ interface CustomersResponse {
 
 export default function CustomersPage() {
   const router = useRouter();
+  const { data: session } = useSession();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -164,7 +166,17 @@ export default function CustomersPage() {
           </p>
         </div>
 
-        <div className="mt-4 sm:mt-0 flex gap-2">
+        <div className="mt-4 sm:mt-0 flex flex-wrap gap-2">
+          {session?.user?.role !== 'DELIVERY_GUY' && (
+            <Button
+              onClick={() => router.push('/customers/insights')}
+              size="sm"
+              className="font-semibold h-9 bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm"
+            >
+              <ChartBarIcon className="w-4 h-4 mr-1.5" />
+              Customer Insights
+            </Button>
+          )}
           <Button
             onClick={() => router.push('/customers/b2c')}
             size="sm"
