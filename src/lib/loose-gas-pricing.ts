@@ -207,11 +207,13 @@ export function formatLooseGasActivityDetails(input: {
   customerName?: string | null;
   quantityKg: number;
   pricePerKg: number;
+  deliveryCharges?: number;
   totalAmount: number;
   paymentMethod?: string | null;
   previous?: {
     quantityKg: number;
     pricePerKg: number;
+    deliveryCharges?: number;
     totalAmount: number;
     paymentMethod?: string | null;
     customerName?: string | null;
@@ -221,6 +223,8 @@ export function formatLooseGasActivityDetails(input: {
   const customer = input.customerName?.trim() || 'Walk-in Customer';
   const kgLabel = `${formatLooseGasKg(input.quantityKg)}kg`;
   const rateLabel = `Rs ${Math.round(input.pricePerKg).toLocaleString()}/kg`;
+  const deliveryAmount = Number(input.deliveryCharges || 0);
+  const deliveryPart = deliveryAmount > 0 ? [`Delivery: Rs ${Math.round(deliveryAmount).toLocaleString()}`] : [];
   const totalLabel = `Rs ${Math.round(input.totalAmount).toLocaleString()}`;
   const methodLabel = formatPaymentMethodLabel(input.paymentMethod);
 
@@ -230,6 +234,7 @@ export function formatLooseGasActivityDetails(input: {
       `Customer: ${customer}`,
       `Bill #: ${input.billSno}`,
       `Qty: ${kgLabel} @ ${rateLabel}`,
+      ...deliveryPart,
       `Total: ${totalLabel}`,
       ...(methodLabel ? [`Method: ${methodLabel}`] : []),
       ...(input.voidReason?.trim() ? [`Reason: ${input.voidReason.trim()}`] : []),
@@ -244,6 +249,7 @@ export function formatLooseGasActivityDetails(input: {
       `Customer: ${customer}`,
       `Bill #: ${input.billSno}`,
       `From: ${prevKg} (${prevTotal}) → To: ${kgLabel} @ ${rateLabel} (${totalLabel})`,
+      ...deliveryPart,
       ...(methodLabel ? [`Method: ${methodLabel}`] : []),
     ].join(' • ');
   }
@@ -253,6 +259,7 @@ export function formatLooseGasActivityDetails(input: {
     `Customer: ${customer}`,
     `Bill #: ${input.billSno}`,
     `Sold: ${kgLabel} @ ${rateLabel}`,
+    ...deliveryPart,
     `Total: ${totalLabel}`,
     ...(methodLabel ? [`Method: ${methodLabel}`] : []),
   ].join(' • ');

@@ -1,0 +1,3 @@
+ALTER TABLE "loose_gas_sales"
+  ADD COLUMN IF NOT EXISTS "deliveryCharges" DECIMAL(10,2) NOT NULL DEFAULT 0;
+

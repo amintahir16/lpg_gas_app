@@ -1310,9 +1310,10 @@ model LooseGasSale {
   time          DateTime
   customerName  String    @default("Walk-in Customer")
   customerPhone String?
-  quantityKg    Decimal   @db.Decimal(10, 2)
-  pricePerKg    Decimal   @db.Decimal(10, 2)
-  totalAmount   Decimal   @db.Decimal(10, 2)
+  quantityKg      Decimal   @db.Decimal(10, 2)
+  pricePerKg      Decimal   @db.Decimal(10, 2)
+  deliveryCharges Decimal   @default(0) @db.Decimal(10, 2)
+  totalAmount     Decimal   @db.Decimal(10, 2)
   costPerKg     Decimal   @default(0) @db.Decimal(10, 2)
   totalCost     Decimal   @default(0) @db.Decimal(10, 2)
   actualProfit  Decimal   @default(0) @db.Decimal(10, 2)

@@ -68,13 +68,33 @@ export async function PATCH(
       );
     }
 
+    const deliveryChargesRaw =
+      body.deliveryCharges !== undefined
+        ? body.deliveryCharges === null || body.deliveryCharges === ''
+          ? 0
+          : Number(body.deliveryCharges)
+        : Number(existing.deliveryCharges || 0);
+    if (!Number.isFinite(deliveryChargesRaw) || deliveryChargesRaw < 0) {
+      return NextResponse.json(
+        { error: 'Delivery charges cannot be negative.' },
+        { status: 400 },
+      );
+    }
+    const deliveryCharges = Math.round(deliveryChargesRaw * 100) / 100;
+
     const totalAmountRaw =
       body.totalAmount !== undefined && body.totalAmount !== null && body.totalAmount !== ''
         ? Number(body.totalAmount)
-        : Math.round(quantityKg * pricePerKg);
+        : Math.round(quantityKg * pricePerKg) + deliveryCharges;
     if (!Number.isFinite(totalAmountRaw) || totalAmountRaw <= 0) {
       return NextResponse.json(
         { error: 'Total amount must be greater than zero.' },
+        { status: 400 },
+      );
+    }
+    if (totalAmountRaw <= deliveryCharges) {
+      return NextResponse.json(
+        { error: 'Total amount must be greater than delivery charges.' },
         { status: 400 },
       );
     }
@@ -130,6 +150,7 @@ export async function PATCH(
         customerPhone,
         quantityKg: roundedKg,
         pricePerKg: roundedRate,
+        deliveryCharges,
         totalAmount,
         totalCost,
         actualProfit,
@@ -146,11 +167,13 @@ export async function PATCH(
         customerName,
         quantityKg: roundedKg,
         pricePerKg: roundedRate,
+        deliveryCharges,
         totalAmount,
         paymentMethod: methodKey,
         previous: {
           quantityKg: Number(existing.quantityKg),
           pricePerKg: Number(existing.pricePerKg),
+          deliveryCharges: Number(existing.deliveryCharges || 0),
           totalAmount: Number(existing.totalAmount),
           paymentMethod: existing.paymentMethod,
           customerName: existing.customerName,
@@ -169,6 +192,8 @@ export async function PATCH(
           billSno: updated.billSno,
           previousTotal: Number(existing.totalAmount),
           newTotal: totalAmount,
+          previousDeliveryCharges: Number(existing.deliveryCharges || 0),
+          newDeliveryCharges: deliveryCharges,
           previousKg: Number(existing.quantityKg),
           newKg: roundedKg,
         },
@@ -201,6 +226,7 @@ export async function PATCH(
       customerPhone: updated.customerPhone,
       quantityKg: Number(updated.quantityKg),
       pricePerKg: Number(updated.pricePerKg),
+      deliveryCharges: Number(updated.deliveryCharges || 0),
       totalAmount: Number(updated.totalAmount),
       ...(isSuperAdmin
         ? {

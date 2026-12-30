@@ -741,6 +741,7 @@ export async function GET(request: NextRequest) {
               customerName: true,
               quantityKg: true,
               pricePerKg: true,
+              deliveryCharges: true,
               totalAmount: true,
               createdBy: true,
             },

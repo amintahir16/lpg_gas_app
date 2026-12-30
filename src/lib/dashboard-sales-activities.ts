@@ -449,6 +449,7 @@ export function buildLooseGasActivityRow(
     customerName?: string | null;
     quantityKg: MoneyLike;
     pricePerKg: MoneyLike;
+    deliveryCharges?: MoneyLike;
     totalAmount: MoneyLike;
   },
   recordedByName?: string | null
@@ -456,6 +457,9 @@ export function buildLooseGasActivityRow(
   const customer = sale.customerName?.trim() || 'Walk-in Customer';
   const qtyKg = Number(sale.quantityKg || 0);
   const rate = Number(sale.pricePerKg || 0);
+  const delivery = Math.max(0, Number(sale.deliveryCharges || 0));
+  const deliverySuffix =
+    delivery > 0 ? ` + Rs ${Math.round(delivery).toLocaleString()} delivery` : '';
   const totalAmount = Number(sale.totalAmount || 0);
 
   return {
@@ -465,7 +469,7 @@ export function buildLooseGasActivityRow(
     transactionType: 'SALE',
     type: 'loose_gas_sale',
     title: 'Loose Gas Sale',
-    description: `${formatLooseGasKg(qtyKg)}kg loose gas @ Rs ${Math.round(rate).toLocaleString()}/kg — ${customer}`,
+    description: `${formatLooseGasKg(qtyKg)}kg loose gas @ Rs ${Math.round(rate).toLocaleString()}/kg${deliverySuffix} — ${customer}`,
     time: sale.createdAt.toISOString(),
     transactionTime: sale.time?.toISOString(),
     amount: totalAmount,

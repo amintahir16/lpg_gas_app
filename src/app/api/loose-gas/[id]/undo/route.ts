@@ -30,6 +30,13 @@ export async function POST(
         ? body.reason.trim().slice(0, 300)
         : null;
 
+    if (!reason) {
+      return NextResponse.json(
+        { error: 'Please provide a reason for voiding this sale.' },
+        { status: 400 },
+      );
+    }
+
     const existing = await prisma.looseGasSale.findFirst({
       where: { id, ...regionScopedWhere(regionId) },
     });
@@ -54,7 +61,7 @@ export async function POST(
         voided: true,
         voidedBy: session.user.id,
         voidedAt: new Date(),
-        voidReason: reason || 'Sale reversed by admin',
+        voidReason: reason,
       },
     });
 
@@ -62,6 +69,7 @@ export async function POST(
     try {
       const qtyKg = Number(existing.quantityKg);
       const rate = Number(existing.pricePerKg);
+      const deliveryCharges = Number(existing.deliveryCharges || 0);
       const total = Number(existing.totalAmount);
 
       const details = formatLooseGasActivityDetails({
@@ -70,6 +78,7 @@ export async function POST(
         customerName: existing.customerName,
         quantityKg: qtyKg,
         pricePerKg: rate,
+        deliveryCharges,
         totalAmount: total,
         paymentMethod: existing.paymentMethod,
         voidReason: reason,
@@ -87,6 +96,7 @@ export async function POST(
           billSno: existing.billSno,
           customerName: existing.customerName,
           quantityKg: qtyKg,
+          deliveryCharges,
           totalAmount: total,
           reason: reason || null,
         },

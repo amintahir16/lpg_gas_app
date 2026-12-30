@@ -61,6 +61,7 @@ interface LooseGasSaleRow {
   customerPhone: string | null;
   quantityKg: number;
   pricePerKg: number;
+  deliveryCharges: number;
   totalAmount: number;
   costPerKg?: number;
   totalCost?: number;
@@ -94,6 +95,7 @@ interface LooseGasPricingInfo {
 
 interface LooseGasSummary {
   totalKg: number;
+  totalDeliveryCharges?: number;
   totalRevenue: number;
   saleCount: number;
   avgRatePerKg: number;
@@ -152,6 +154,7 @@ export default function LooseGasPage() {
   const [editingSale, setEditingSale] = useState<LooseGasSaleRow | null>(null);
   const [formKg, setFormKg] = useState('');
   const [formRate, setFormRate] = useState('');
+  const [formDeliveryCharges, setFormDeliveryCharges] = useState('');
   const [formTotal, setFormTotal] = useState('');
   const [formMethod, setFormMethod] = useState('CASH');
   const [formDate, setFormDate] = useState(todayLocalDate);
@@ -165,6 +168,7 @@ export default function LooseGasPage() {
   // Undo / Void Modal state
   const [voidTarget, setVoidTarget] = useState<LooseGasSaleRow | null>(null);
   const [voidReason, setVoidReason] = useState('');
+  const [voidError, setVoidError] = useState<string | null>(null);
   const [voidSubmitting, setVoidSubmitting] = useState(false);
 
   const resolvedLabel = useMemo(
@@ -236,11 +240,17 @@ export default function LooseGasPage() {
     return () => clearTimeout(handle);
   }, [sessionStatus, fetchSales, search]);
 
-  const recomputeTotalFromKgAndRate = (kgVal: string, rateVal: string) => {
+  const parseDelivery = (val: string) => {
+    const n = parseFloat(val);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+
+  const recomputeTotal = (kgVal: string, rateVal: string, deliveryVal: string) => {
     const kg = parseFloat(kgVal);
     const rate = parseFloat(rateVal);
+    const delivery = parseDelivery(deliveryVal);
     if (Number.isFinite(kg) && kg > 0 && Number.isFinite(rate) && rate > 0) {
-      setFormTotal(String(Math.round(kg * rate)));
+      setFormTotal(String(Math.round(kg * rate + delivery)));
     } else {
       setFormTotal('');
     }
@@ -248,20 +258,26 @@ export default function LooseGasPage() {
 
   const handleKgChange = (val: string) => {
     setFormKg(val);
-    recomputeTotalFromKgAndRate(val, formRate);
+    recomputeTotal(val, formRate, formDeliveryCharges);
   };
 
   const handleRateChange = (val: string) => {
     setFormRate(val);
-    recomputeTotalFromKgAndRate(formKg, val);
+    recomputeTotal(formKg, val, formDeliveryCharges);
+  };
+
+  const handleDeliveryChargesChange = (val: string) => {
+    setFormDeliveryCharges(val);
+    recomputeTotal(formKg, formRate, val);
   };
 
   const handleTotalChange = (val: string) => {
     setFormTotal(val);
     const kg = parseFloat(formKg);
     const total = parseFloat(val);
-    if (Number.isFinite(kg) && kg > 0 && Number.isFinite(total) && total > 0) {
-      const derivedRate = Math.round((total / kg) * 100) / 100;
+    const delivery = parseDelivery(formDeliveryCharges);
+    if (Number.isFinite(kg) && kg > 0 && Number.isFinite(total) && total > delivery) {
+      const derivedRate = Math.round(((total - delivery) / kg) * 100) / 100;
       setFormRate(String(derivedRate));
     }
   };
@@ -276,6 +292,7 @@ export default function LooseGasPage() {
         : '';
     setFormKg('');
     setFormRate(defaultRate);
+    setFormDeliveryCharges('');
     setFormTotal('');
     setFormMethod(walletOptions[0]?.value || 'CASH');
     setFormDate(todayLocalDate());
@@ -291,6 +308,7 @@ export default function LooseGasPage() {
     setEditingSale(sale);
     setFormKg(String(sale.quantityKg));
     setFormRate(String(sale.pricePerKg));
+    setFormDeliveryCharges(sale.deliveryCharges > 0 ? String(sale.deliveryCharges) : '');
     setFormTotal(String(sale.totalAmount));
     setFormMethod(sale.paymentMethod || 'CASH');
     setFormDate(formatLocalDateInput(sale.date));
@@ -309,6 +327,8 @@ export default function LooseGasPage() {
 
     const kg = parseFloat(formKg);
     const rate = parseFloat(formRate);
+    const delivery =
+      formDeliveryCharges.trim() === '' ? 0 : parseFloat(formDeliveryCharges);
     const total = parseFloat(formTotal);
 
     if (!Number.isFinite(kg) || kg <= 0) {
@@ -319,14 +339,23 @@ export default function LooseGasPage() {
       setFormError('Please enter a valid selling rate per kg.');
       return;
     }
+    if (!Number.isFinite(delivery) || delivery < 0) {
+      setFormError('Delivery charges cannot be negative.');
+      return;
+    }
     if (!Number.isFinite(total) || total <= 0) {
       setFormError('Total amount must be greater than zero.');
+      return;
+    }
+    if (total <= delivery) {
+      setFormError('Total amount must be greater than delivery charges.');
       return;
     }
 
     const payload = {
       quantityKg: kg,
       pricePerKg: rate,
+      deliveryCharges: delivery,
       totalAmount: total,
       paymentMethod: formMethod || 'CASH',
       date: formDate,
@@ -372,12 +401,18 @@ export default function LooseGasPage() {
 
   const handleConfirmVoid = async () => {
     if (!voidTarget) return;
+    const trimmedReason = voidReason.trim();
+    if (!trimmedReason) {
+      setVoidError('Please provide a reason for voiding this sale.');
+      return;
+    }
     try {
+      setVoidError(null);
       setVoidSubmitting(true);
       const res = await fetch(`/api/loose-gas/${voidTarget.id}/undo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: voidReason.trim() || null }),
+        body: JSON.stringify({ reason: trimmedReason }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -386,9 +421,12 @@ export default function LooseGasPage() {
       toast.success(`Voided Loose Gas Sale Bill #${voidTarget.billSno}`);
       setVoidTarget(null);
       setVoidReason('');
+      setVoidError(null);
       await fetchSales();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to void sale');
+      const msg = err instanceof Error ? err.message : 'Failed to void sale';
+      setVoidError(msg);
+      toast.error(msg);
     } finally {
       setVoidSubmitting(false);
     }
@@ -524,7 +562,11 @@ export default function LooseGasPage() {
             <p className="text-2xl font-bold text-white mt-1">
               {formatCurrency(summary.totalRevenue)}
             </p>
-            <p className="text-xs text-emerald-100 mt-1.5">100% paid at sale time</p>
+            <p className="text-xs text-emerald-100 mt-1.5">
+              {(summary.totalDeliveryCharges || 0) > 0
+                ? `100% paid at sale time • Incl. ${formatCurrency(summary.totalDeliveryCharges || 0)} delivery`
+                : '100% paid at sale time'}
+            </p>
           </CardContent>
         </Card>
 
@@ -617,7 +659,7 @@ export default function LooseGasPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <Table className="min-w-[960px] text-sm [&_th]:h-11 [&_th]:px-4 [&_th]:text-xs [&_td]:px-4 [&_td]:py-3">
+              <Table className="min-w-[1040px] text-sm [&_th]:h-11 [&_th]:px-4 [&_th]:text-xs [&_td]:px-4 [&_td]:py-3">
                 <TableHeader className="bg-gray-50/70">
                   <TableRow>
                     <TableHead className="font-semibold text-gray-700">Bill #</TableHead>
@@ -625,6 +667,7 @@ export default function LooseGasPage() {
                     <TableHead className="font-semibold text-gray-700">Customer</TableHead>
                     <TableHead className="font-semibold text-gray-700 text-right">Qty (kg)</TableHead>
                     <TableHead className="font-semibold text-gray-700 text-right">Rate / kg</TableHead>
+                    <TableHead className="font-semibold text-gray-700 text-right">Delivery</TableHead>
                     <TableHead className="font-semibold text-gray-700 text-right">Total</TableHead>
                     {isSuperAdmin && (
                       <TableHead className="font-semibold text-gray-700 text-right">Profit</TableHead>
@@ -692,6 +735,13 @@ export default function LooseGasPage() {
                         </TableCell>
                         <TableCell className="text-right text-gray-700">
                           Rs {Math.round(sale.pricePerKg).toLocaleString('en-PK')}
+                        </TableCell>
+                        <TableCell className="text-right text-gray-700">
+                          {sale.deliveryCharges > 0 ? (
+                            formatCurrency(sale.deliveryCharges)
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
                         </TableCell>
                         <TableCell className="text-right font-bold text-gray-900">
                           {formatCurrency(sale.totalAmount)}
@@ -763,6 +813,7 @@ export default function LooseGasPage() {
                                     onClick={() => {
                                       setVoidTarget(sale);
                                       setVoidReason('');
+                                      setVoidError(null);
                                     }}
                                     title={
                                       remainingLabel
@@ -800,42 +851,42 @@ export default function LooseGasPage() {
 
       {/* Create / Edit Modal */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="max-w-xl rounded-xl p-0 overflow-hidden max-h-[90vh] flex flex-col">
-          <DialogHeader className="px-6 pt-6 pb-4 pr-12 border-b border-gray-100 bg-gray-50/60">
-            <DialogTitle className="flex items-center gap-2.5 text-lg font-bold text-gray-900">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shrink-0">
+        <DialogContent className="sm:max-w-[540px] rounded-xl p-0 overflow-hidden max-h-[90vh] flex flex-col">
+          <DialogHeader className="px-5 pt-4 pb-3 pr-11 border-b border-gray-100 bg-gray-50/60">
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-gray-900">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shrink-0">
                 <FireIcon className="w-4 h-4" />
               </div>
               {editingSale
                 ? `Edit Loose Gas Sale #${editingSale.billSno}`
                 : 'New Loose Gas Sale'}
             </DialogTitle>
-            <DialogDescription className="text-xs text-gray-500 mt-1">
+            <DialogDescription className="text-xs text-gray-500 mt-0.5">
               Sell warehouse loose gas by weight (kg). Paid immediately; cylinder inventory is untouched.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleSaveSale} className="flex flex-col flex-1 min-h-0">
-            <div className="px-6 py-5 space-y-5 overflow-y-auto">
+            <div className="px-5 py-3.5 space-y-3 overflow-y-auto">
               {formError && (
-                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
                   {formError}
                 </div>
               )}
 
               {/* Quick Kg Presets */}
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold text-gray-700">
+              <div className="space-y-1">
+                <Label className="text-xs font-medium text-gray-700">
                   Quick Quantity (kg)
                 </Label>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {KG_PRESETS.map((preset) => (
                     <Button
                       key={preset}
                       type="button"
                       variant="outline"
                       size="sm"
-                      className={`h-8 px-3 text-xs font-medium rounded-lg transition-colors ${
+                      className={`h-7 px-2.5 text-xs font-medium rounded-lg transition-colors ${
                         parseFloat(formKg) === preset
                           ? 'border-blue-600 bg-blue-50 text-blue-700 font-semibold'
                           : 'border-gray-200 text-gray-700 hover:bg-gray-50'
@@ -848,9 +899,9 @@ export default function LooseGasPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="lg-qty" className="text-xs font-semibold text-gray-700">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="lg-qty" className="text-xs font-medium text-gray-700">
                     Quantity (kg) *
                   </Label>
                   <Input
@@ -862,12 +913,12 @@ export default function LooseGasPage() {
                     value={formKg}
                     onChange={(e) => handleKgChange(e.target.value)}
                     placeholder="e.g. 2.5"
-                    className="h-10 text-sm"
+                    className="h-9 px-3 py-1.5 text-sm bg-gray-50/50 focus:bg-white transition-colors"
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="lg-rate" className="text-xs font-semibold text-gray-700">
+                <div className="space-y-1">
+                  <Label htmlFor="lg-rate" className="text-xs font-medium text-gray-700">
                     Rate / kg (Rs) *
                   </Label>
                   <Input
@@ -879,12 +930,28 @@ export default function LooseGasPage() {
                     value={formRate}
                     onChange={(e) => handleRateChange(e.target.value)}
                     placeholder="e.g. 470"
-                    className="h-10 text-sm"
+                    className="h-9 px-3 py-1.5 text-sm bg-gray-50/50 focus:bg-white transition-colors"
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="lg-total" className="text-xs font-semibold text-gray-700">
+                <div className="space-y-1">
+                  <Label htmlFor="lg-delivery" className="text-xs font-medium text-gray-700">
+                    Delivery Charges (Rs)
+                  </Label>
+                  <Input
+                    id="lg-delivery"
+                    type="number"
+                    step="1"
+                    min="0"
+                    value={formDeliveryCharges}
+                    onChange={(e) => handleDeliveryChargesChange(e.target.value)}
+                    placeholder="0"
+                    className="h-9 px-3 py-1.5 text-sm bg-gray-50/50 focus:bg-white transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="lg-total" className="text-xs font-medium text-gray-700">
                     Total (Rs) *
                   </Label>
                   <Input
@@ -896,13 +963,25 @@ export default function LooseGasPage() {
                     value={formTotal}
                     onChange={(e) => handleTotalChange(e.target.value)}
                     placeholder="Auto"
-                    className="h-10 text-sm font-semibold text-gray-900"
+                    className="h-9 px-3 py-1.5 text-sm font-semibold text-gray-900 bg-gray-50/50 focus:bg-white transition-colors"
                   />
+                  {(() => {
+                    const delivery = parseDelivery(formDeliveryCharges);
+                    const total = parseFloat(formTotal);
+                    if (delivery > 0 && Number.isFinite(total) && total > delivery) {
+                      return (
+                        <p className="text-[11px] text-gray-500">
+                          Gas {formatCurrency(total - delivery)} + Delivery {formatCurrency(delivery)}
+                        </p>
+                      );
+                    }
+                    return null;
+                  })()}
                 </div>
               </div>
 
               {previewCost && (
-                <div className="rounded-lg border border-violet-200 bg-violet-50/70 px-4 py-2.5 text-xs text-violet-900 flex flex-wrap items-center justify-between gap-2">
+                <div className="rounded-lg border border-violet-200 bg-violet-50/70 px-3 py-2 text-xs text-violet-900 flex flex-wrap items-center justify-between gap-2">
                   <span>
                     Cost: <strong>{formatCurrency(previewCost.totalCost)}</strong> (Rs{' '}
                     {previewCost.costPerKg}/kg)
@@ -913,20 +992,20 @@ export default function LooseGasPage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-gray-700">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs font-medium text-gray-700">
                     Payment Method *
                   </Label>
                   <CustomSelect
                     value={formMethod}
                     onChange={setFormMethod}
                     options={formWalletOptions}
-                    buttonClassName="h-10 text-sm"
+                    buttonClassName="h-9 text-sm bg-gray-50/50 focus:bg-white transition-colors"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="lg-date" className="text-xs font-semibold text-gray-700">
+                <div className="space-y-1">
+                  <Label htmlFor="lg-date" className="text-xs font-medium text-gray-700">
                     Date *
                   </Label>
                   <Input
@@ -935,11 +1014,11 @@ export default function LooseGasPage() {
                     required
                     value={formDate}
                     onChange={(e) => setFormDate(e.target.value)}
-                    className="h-10 text-sm"
+                    className="h-9 px-3 py-1.5 text-sm bg-gray-50/50 focus:bg-white transition-colors"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="lg-time" className="text-xs font-semibold text-gray-700">
+                <div className="space-y-1">
+                  <Label htmlFor="lg-time" className="text-xs font-medium text-gray-700">
                     Time *
                   </Label>
                   <Input
@@ -948,14 +1027,14 @@ export default function LooseGasPage() {
                     required
                     value={formTime}
                     onChange={(e) => setFormTime(e.target.value)}
-                    className="h-10 text-sm"
+                    className="h-9 px-3 py-1.5 text-sm bg-gray-50/50 focus:bg-white transition-colors"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="lg-customer" className="text-xs font-semibold text-gray-700">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label htmlFor="lg-customer" className="text-xs font-medium text-gray-700">
                     Customer Name (Optional)
                   </Label>
                   <Input
@@ -963,11 +1042,11 @@ export default function LooseGasPage() {
                     value={formCustomerName}
                     onChange={(e) => setFormCustomerName(e.target.value)}
                     placeholder="Walk-in Customer"
-                    className="h-10 text-sm"
+                    className="h-9 px-3 py-1.5 text-sm bg-gray-50/50 focus:bg-white transition-colors"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="lg-phone" className="text-xs font-semibold text-gray-700">
+                <div className="space-y-1">
+                  <Label htmlFor="lg-phone" className="text-xs font-medium text-gray-700">
                     Phone (Optional)
                   </Label>
                   <Input
@@ -975,13 +1054,13 @@ export default function LooseGasPage() {
                     value={formCustomerPhone}
                     onChange={(e) => setFormCustomerPhone(e.target.value)}
                     placeholder="03xx-xxxxxxx"
-                    className="h-10 text-sm"
+                    className="h-9 px-3 py-1.5 text-sm bg-gray-50/50 focus:bg-white transition-colors"
                   />
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="lg-notes" className="text-xs font-semibold text-gray-700">
+              <div className="space-y-1">
+                <Label htmlFor="lg-notes" className="text-xs font-medium text-gray-700">
                   Notes (Optional)
                 </Label>
                 <Input
@@ -989,12 +1068,12 @@ export default function LooseGasPage() {
                   value={formNotes}
                   onChange={(e) => setFormNotes(e.target.value)}
                   placeholder="e.g. Small stove cylinder refill at warehouse"
-                  className="h-10 text-sm"
+                  className="h-9 px-3 py-1.5 text-sm bg-gray-50/50 focus:bg-white transition-colors"
                 />
               </div>
             </div>
 
-            <div className="px-6 py-4 bg-gray-50/70 border-t border-gray-100 flex items-center justify-end gap-2.5">
+            <div className="px-5 py-3 bg-gray-50/70 border-t border-gray-100 flex items-center justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -1024,16 +1103,19 @@ export default function LooseGasPage() {
       <Dialog
         open={!!voidTarget}
         onOpenChange={(open) => {
-          if (!open) setVoidTarget(null);
+          if (!open) {
+            setVoidTarget(null);
+            setVoidError(null);
+          }
         }}
       >
         <DialogContent className="max-w-md rounded-xl p-0 overflow-hidden">
-          <DialogHeader className="px-6 pt-6 pb-4 pr-12 border-b border-gray-100 bg-rose-50/40">
-            <DialogTitle className="text-rose-700 flex items-center gap-2 text-lg font-bold">
+          <DialogHeader className="px-5 pt-4 pb-3 pr-11 border-b border-gray-100 bg-rose-50/40">
+            <DialogTitle className="text-rose-700 flex items-center gap-2 text-base font-bold">
               <ArrowUturnLeftIcon className="w-5 h-5 shrink-0" />
               Void Loose Gas Sale #{voidTarget?.billSno}
             </DialogTitle>
-            <DialogDescription className="text-xs text-gray-600 mt-1">
+            <DialogDescription className="text-xs text-gray-600 mt-0.5">
               This reverses{' '}
               <strong className="text-gray-800">
                 {voidTarget ? `${formatKg(voidTarget.quantityKg)}kg` : ''}
@@ -1050,26 +1132,38 @@ export default function LooseGasPage() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="px-6 py-5 space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="lg-void-reason" className="text-xs font-semibold text-gray-700">
-                Reason (Optional)
+          <div className="px-5 py-3.5 space-y-3">
+            {voidError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                {voidError}
+              </div>
+            )}
+            <div className="space-y-1">
+              <Label htmlFor="lg-void-reason" className="text-xs font-medium text-gray-700">
+                Reason <span className="text-rose-600">*</span>
               </Label>
               <Input
                 id="lg-void-reason"
+                required
                 value={voidReason}
-                onChange={(e) => setVoidReason(e.target.value)}
+                onChange={(e) => {
+                  setVoidReason(e.target.value);
+                  if (voidError) setVoidError(null);
+                }}
                 placeholder="e.g. Wrong weight entered"
-                className="h-10 text-sm"
+                className="h-9 px-3 py-1.5 text-sm bg-gray-50/50 focus:bg-white transition-colors"
               />
             </div>
           </div>
 
-          <div className="px-6 py-4 bg-gray-50/70 border-t border-gray-100 flex items-center justify-end gap-2.5">
+          <div className="px-5 py-3 bg-gray-50/70 border-t border-gray-100 flex items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setVoidTarget(null)}
+              onClick={() => {
+                setVoidTarget(null);
+                setVoidError(null);
+              }}
               disabled={voidSubmitting}
               className="h-9 px-4 text-sm font-medium"
             >
@@ -1079,7 +1173,7 @@ export default function LooseGasPage() {
               type="button"
               variant="destructive"
               onClick={handleConfirmVoid}
-              disabled={voidSubmitting}
+              disabled={voidSubmitting || !voidReason.trim()}
               className="h-9 px-5 text-sm font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-sm"
             >
               {voidSubmitting ? 'Voiding...' : 'Confirm Void'}

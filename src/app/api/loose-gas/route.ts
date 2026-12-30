@@ -93,11 +93,15 @@ export async function GET(request: NextRequest) {
 
     const activeSales = sales.filter((s) => !s.voided);
     const totalKg = activeSales.reduce((sum, s) => sum + Number(s.quantityKg || 0), 0);
+    const totalDeliveryCharges = activeSales.reduce((sum, s) => sum + Number(s.deliveryCharges || 0), 0);
     const totalRevenue = activeSales.reduce((sum, s) => sum + Number(s.totalAmount || 0), 0);
     const totalCost = activeSales.reduce((sum, s) => sum + Number(s.totalCost || 0), 0);
     const totalProfit = activeSales.reduce((sum, s) => sum + Number(s.actualProfit || 0), 0);
     const saleCount = activeSales.length;
-    const avgRatePerKg = totalKg > 0 ? Math.round((totalRevenue / totalKg) * 100) / 100 : 0;
+    const avgRatePerKg =
+      totalKg > 0
+        ? Math.round(((totalRevenue - totalDeliveryCharges) / totalKg) * 100) / 100
+        : 0;
 
     const byPaymentMethod = buildPaymentMethodTotals({
       collections: activeSales.map((s) => ({
@@ -121,6 +125,7 @@ export async function GET(request: NextRequest) {
         customerPhone: s.customerPhone,
         quantityKg: Number(s.quantityKg),
         pricePerKg: Number(s.pricePerKg),
+        deliveryCharges: Number(s.deliveryCharges || 0),
         totalAmount: Number(s.totalAmount),
         ...(isSuperAdmin
           ? {
@@ -148,6 +153,7 @@ export async function GET(request: NextRequest) {
       sales: rows,
       summary: {
         totalKg: Math.round(totalKg * 100) / 100,
+        totalDeliveryCharges: Math.round(totalDeliveryCharges * 100) / 100,
         totalRevenue: Math.round(totalRevenue * 100) / 100,
         saleCount,
         avgRatePerKg,
@@ -196,13 +202,33 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const deliveryChargesRaw =
+      body.deliveryCharges !== undefined &&
+      body.deliveryCharges !== null &&
+      body.deliveryCharges !== ''
+        ? Number(body.deliveryCharges)
+        : 0;
+    if (!Number.isFinite(deliveryChargesRaw) || deliveryChargesRaw < 0) {
+      return NextResponse.json(
+        { error: 'Delivery charges cannot be negative.' },
+        { status: 400 },
+      );
+    }
+    const deliveryCharges = Math.round(deliveryChargesRaw * 100) / 100;
+
     const totalAmountRaw =
       body.totalAmount !== undefined && body.totalAmount !== null && body.totalAmount !== ''
         ? Number(body.totalAmount)
-        : Math.round(quantityKg * pricePerKg);
+        : Math.round(quantityKg * pricePerKg) + deliveryCharges;
     if (!Number.isFinite(totalAmountRaw) || totalAmountRaw <= 0) {
       return NextResponse.json(
         { error: 'Total amount must be greater than zero.' },
+        { status: 400 },
+      );
+    }
+    if (totalAmountRaw <= deliveryCharges) {
+      return NextResponse.json(
+        { error: 'Total amount must be greater than delivery charges.' },
         { status: 400 },
       );
     }
@@ -265,6 +291,7 @@ export async function POST(request: NextRequest) {
           customerPhone,
           quantityKg: roundedKg,
           pricePerKg: roundedRate,
+          deliveryCharges,
           totalAmount,
           costPerKg,
           totalCost,
@@ -284,6 +311,7 @@ export async function POST(request: NextRequest) {
         customerName,
         quantityKg: roundedKg,
         pricePerKg: roundedRate,
+        deliveryCharges,
         totalAmount,
         paymentMethod: methodKey,
       });
@@ -301,6 +329,7 @@ export async function POST(request: NextRequest) {
           customerName,
           quantityKg: roundedKg,
           pricePerKg: roundedRate,
+          deliveryCharges,
           totalAmount,
           paymentMethod: methodKey,
         },
@@ -310,7 +339,7 @@ export async function POST(request: NextRequest) {
         actorId: session.user.id,
         actorName: session.user.name || session.user.email || 'A user',
         title: 'New loose gas sale',
-        message: `${session.user.name || session.user.email} sold ${roundedKg}kg loose gas for Rs ${totalAmount.toLocaleString()} to ${customerName} (Bill #${created.billSno}).`,
+        message: `${session.user.name || session.user.email} sold ${roundedKg}kg loose gas for Rs ${totalAmount.toLocaleString()}${deliveryCharges > 0 ? ` (incl. Rs ${deliveryCharges.toLocaleString()} delivery)` : ''} to ${customerName} (Bill #${created.billSno}).`,
         link: '/loose-gas',
         priority: 'MEDIUM',
         regionId,
@@ -319,6 +348,7 @@ export async function POST(request: NextRequest) {
           saleId: created.id,
           billSno: created.billSno,
           quantityKg: roundedKg,
+          deliveryCharges,
           totalAmount,
         },
       });
@@ -336,6 +366,7 @@ export async function POST(request: NextRequest) {
         customerPhone: created.customerPhone,
         quantityKg: Number(created.quantityKg),
         pricePerKg: Number(created.pricePerKg),
+        deliveryCharges: Number(created.deliveryCharges || 0),
         totalAmount: Number(created.totalAmount),
         ...(isSuperAdmin
           ? {
